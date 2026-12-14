@@ -14,8 +14,10 @@ import '../widgets/saved_routes_sheet.dart';
 import '../widgets/top_search_bar.dart';
 import '../widgets/tracker_map_view.dart';
 
-/// Main tracker screen composing the map, floating HUD, and modal sheets.
-/// All business logic lives in [TrackerController].
+/// Main tracker screen with strict rebuild isolation & app lifecycle management.
+/// - Map stays mounted and NEVER rebuilds when HUD or countdown updates.
+/// - HUD rebuilds ONLY on discrete controller state changes (never at 60 FPS!).
+/// - Polling automatically pauses when backgrounded to preserve battery & network.
 class TrackerMapScreen extends StatefulWidget {
   final TrackerController controller;
 
@@ -26,7 +28,7 @@ class TrackerMapScreen extends StatefulWidget {
 }
 
 class _TrackerMapScreenState extends State<TrackerMapScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final MapController _mapController = MapController();
   late final AnimationController _busAnimController;
 
@@ -35,6 +37,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _busAnimController = AnimationController(
       vsync: this,
       duration: TransitConstants.busAnimationDuration,
@@ -47,7 +50,16 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden;
+    _ctrl.setAppPaused(paused);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ctrl.onAnimationRequested = null;
     _ctrl.readAnimationProgress = null;
     _ctrl.onFocusRouteRequested = null;
@@ -136,81 +148,80 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: ListenableBuilder(
-        listenable: Listenable.merge([_ctrl, _busAnimController]),
-        builder: (context, _) {
-          return Stack(
-            children: [
-              TrackerMapView(
-                mapController: _mapController,
-                activeRoutes: _ctrl.activeRoutes.values,
-                animatedBuses: _ctrl.animatedBuses.values,
-                animationProgress: _busAnimController.value,
-                nearbyCenter: _ctrl.nearbyCenter,
-                nearbyRadiusMeters: _ctrl.nearbyRadiusMeters,
-                nearbyStops: _ctrl.nearbyStops,
-                userGpsLocation: _ctrl.userGpsLocation,
-                onLongPressMap: (latLng) {
-                  _ctrl.updateNearbySearch(latLng);
-                  _openNearbySheet();
-                },
-                onStopTap: (stop, routeName, isReturn) => showStopDetailsSheet(
-                  context,
-                  stop: stop,
-                  routeName: routeName,
-                  isReturn: isReturn,
-                ),
-                onBusTap: (busState) => showBusDetailsSheet(context, busState),
-              ),
+      body: Stack(
+        children: [
+          // Map widget NEVER rebuilds from HUD or 1-second timer notifications
+          TrackerMapView(
+            mapController: _mapController,
+            controller: _ctrl,
+            busAnimation: _busAnimController,
+            onLongPressMap: (latLng) {
+              _ctrl.updateNearbySearch(latLng);
+              _openNearbySheet();
+            },
+            onStopTap: (stop, routeName, isReturn) => showStopDetailsSheet(
+              context,
+              stop: stop,
+              routeName: routeName,
+              isReturn: isReturn,
+            ),
+            onBusTap: (busState) => showBusDetailsSheet(context, busState),
+          ),
 
-              SafeArea(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TopSearchBar(
-                      loading: _ctrl.loadingCatalog,
-                      totalRoutes: _ctrl.catalogRouteCount,
-                      favoriteCount: _ctrl.favoriteCount,
-                      onSearchTap: _openSearchSheet,
-                      onSavedTap: _openSavedSheet,
-                      onNearbyTap: _openNearbySheet,
-                    ),
-                    ActiveRouteChips(
-                      routes: _ctrl.activeRoutes.values,
-                      isFavorite: _ctrl.isFavorite,
-                      onToggleFavorite: _ctrl.toggleFavorite,
-                      onFocusRoute: _ctrl.focusRoute,
-                      onFilterChanged: _ctrl.setRouteFilter,
-                      onRemoveRoute: _ctrl.removeRoute,
-                    ),
-                    if (_ctrl.errorMessage != null)
-                      _ErrorBanner(message: _ctrl.errorMessage!),
-                  ],
-                ),
-              ),
-
-              Positioned(
-                left: 12,
-                right: 12,
-                bottom: 14,
-                child: SafeArea(
-                  top: false,
-                  child: LiveStatusBar(
-                    hasActiveRoutes: _ctrl.activeRoutes.isNotEmpty,
-                    totalVisibleBuses: _ctrl.totalVisibleBuses,
-                    lastUpdatedText: _ctrl.formattedLastUpdated,
-                    refreshInFlight: _ctrl.refreshInFlight,
-                    secondsToRefresh: _ctrl.secondsToRefresh,
-                    hasError: _ctrl.errorMessage != null,
-                    onLocateTap: _handleLocateUser,
-                    onRefreshTap: () =>
-                        _ctrl.refreshAllActiveRoutes(forceRefresh: true),
+          // Top HUD: listens ONLY to discrete HUD changes (zero 60fps animation rebuilds!)
+          SafeArea(
+            child: ListenableBuilder(
+              listenable: _ctrl,
+              builder: (_, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TopSearchBar(
+                    loading: _ctrl.loadingCatalog,
+                    totalRoutes: _ctrl.catalogRouteCount,
+                    favoriteCount: _ctrl.favoriteCount,
+                    onSearchTap: _openSearchSheet,
+                    onSavedTap: _openSavedSheet,
+                    onNearbyTap: _openNearbySheet,
                   ),
+                  ActiveRouteChips(
+                    routes: _ctrl.activeRoutes.values,
+                    isFavorite: _ctrl.isFavorite,
+                    onToggleFavorite: _ctrl.toggleFavorite,
+                    onFocusRoute: _ctrl.focusRoute,
+                    onFilterChanged: _ctrl.setRouteFilter,
+                    onRemoveRoute: _ctrl.removeRoute,
+                  ),
+                  if (_ctrl.errorMessage != null)
+                    _ErrorBanner(message: _ctrl.errorMessage!),
+                ],
+              ),
+            ),
+          ),
+
+          // Bottom Live Status Bar: countdown ticks inside its own ValueListenableBuilder!
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: ListenableBuilder(
+                listenable: _ctrl,
+                builder: (_, _) => LiveStatusBar(
+                  hasActiveRoutes: _ctrl.activeRoutes.isNotEmpty,
+                  totalVisibleBuses: _ctrl.totalVisibleBuses,
+                  lastUpdatedText: _ctrl.formattedLastUpdated,
+                  refreshInFlight: _ctrl.refreshInFlight,
+                  countdownListenable: _ctrl.countdownNotifier,
+                  hasError: _ctrl.errorMessage != null,
+                  onLocateTap: _handleLocateUser,
+                  onRefreshTap: () =>
+                      _ctrl.refreshAllActiveRoutes(forceRefresh: true),
                 ),
               ),
-            ],
-          );
-        },
+            ),
+          ),
+        ],
       ),
     );
   }

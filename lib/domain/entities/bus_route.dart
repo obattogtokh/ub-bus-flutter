@@ -37,13 +37,14 @@ class BusRoute {
   final int stopCount;
   final String startStation;
   final String endStation;
+  final String searchIndex;
 
-  const BusRoute({
+  BusRoute({
     required this.routeId,
     required this.name,
     required this.nameEn,
     required this.stopCount,
     required this.startStation,
     required this.endStation,
-  });
+  }) : searchIndex = '$routeId $name $nameEn $startStation $endStation'.toLowerCase();
 }

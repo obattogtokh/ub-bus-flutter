@@ -14,8 +14,13 @@ import '../../../domain/entities/bus_route.dart';
 import '../../../domain/entities/bus_stop.dart';
 import 'tracked_route_state.dart';
 
-/// Feature ViewModel / Controller managing tracked routes, 5-second auto-refresh,
-/// bus position interpolation state, GPS location, and nearby stops search.
+/// Lightweight manual notifier for fine-grained layer invalidation.
+class LayerSignal extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
+/// High-performance ViewModel managing tracked routes, 2s live polling,
+/// granular layer invalidation, smart bus movement diffing, and lifecycle pause.
 class TrackerController extends ChangeNotifier {
   final TransitRepository _transitRepo;
   final PreferencesRepository _prefsRepo;
@@ -24,12 +29,22 @@ class TrackerController extends ChangeNotifier {
   final Map<String, AnimatedBusState> _animatedBuses = {};
   final Set<int> _favoriteRouteIds = {};
 
+  /// Fires once per second for ONLY the tiny countdown text (zero map rebuilds!).
+  final ValueNotifier<int> countdownNotifier =
+      ValueNotifier<int>(TransitConstants.liveRefreshInterval.inSeconds);
+
+  /// Fires ONLY when route polylines, stop circles, direction filters, or nearby pins change.
+  final LayerSignal mapStaticLayerSignal = LayerSignal();
+
+  /// Fires ONLY when live bus positions/counts change.
+  final LayerSignal busLayerSignal = LayerSignal();
+
   Timer? _ticker;
   bool _disposed = false;
+  bool _appPaused = false;
 
   bool _loadingCatalog = true;
   bool _refreshInFlight = false;
-  int _secondsToRefresh = TransitConstants.liveRefreshInterval.inSeconds;
   DateTime? _lastUpdated;
   String? _errorMessage;
 
@@ -38,13 +53,8 @@ class TrackerController extends ChangeNotifier {
   List<NearbyStopResult> _nearbyStops = const [];
   LatLng? _userGpsLocation;
 
-  /// Callback invoked by the View when a new bus batch requires starting animation.
   VoidCallback? onAnimationRequested;
-
-  /// Callback invoked when the controller wants to read current animation progress (0..1).
   double Function()? readAnimationProgress;
-
-  /// Callback invoked when a route should be fitted in the map camera.
   void Function(TrackedRouteState routeState)? onFocusRouteRequested;
 
   TrackerController({
@@ -57,7 +67,7 @@ class TrackerController extends ChangeNotifier {
 
   bool get loadingCatalog => _loadingCatalog;
   bool get refreshInFlight => _refreshInFlight;
-  int get secondsToRefresh => _secondsToRefresh;
+  int get secondsToRefresh => countdownNotifier.value;
   DateTime? get lastUpdated => _lastUpdated;
   String? get errorMessage => _errorMessage;
   int get catalogRouteCount => _transitRepo.routeCount;
@@ -101,13 +111,77 @@ class TrackerController extends ChangeNotifier {
     return list;
   }
 
+  // ---- Lifecycle ----
+
+  Future<void> initialize() async {
+    await _transitRepo.initCatalog();
+    if (_disposed) return;
+
+    final savedFavs = await _prefsRepo.loadFavoriteRouteIds();
+    if (_disposed) return;
+    _favoriteRouteIds
+      ..clear()
+      ..addAll(savedFavs);
+
+    _loadingCatalog = false;
+    _notifyHud();
+
+    await _restoreSavedRoutes();
+
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed || _appPaused || _activeRoutes.isEmpty || _refreshInFlight) {
+        return;
+      }
+      final next = countdownNotifier.value - 1;
+      countdownNotifier.value = next < 0 ? 0 : next;
+      if (countdownNotifier.value <= 0) {
+        refreshAllActiveRoutes();
+      }
+    });
+  }
+
+  /// Pause TCP polling when the app moves to background; resume & refresh on foreground.
+  void setAppPaused(bool paused) {
+    if (_appPaused == paused) return;
+    _appPaused = paused;
+    if (!paused && _activeRoutes.isNotEmpty && !_refreshInFlight) {
+      countdownNotifier.value = TransitConstants.liveRefreshInterval.inSeconds;
+      refreshAllActiveRoutes(forceRefresh: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _ticker?.cancel();
+    countdownNotifier.dispose();
+    mapStaticLayerSignal.dispose();
+    busLayerSignal.dispose();
+    _transitRepo.dispose();
+    super.dispose();
+  }
+
+  void _notifyHud() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void _notifyStaticMap() {
+    if (!_disposed) mapStaticLayerSignal.emit();
+  }
+
+  void _notifyBusLayer() {
+    if (!_disposed) busLayerSignal.emit();
+  }
+
+  // ---- Favorites ----
+
   Future<void> toggleFavorite(int routeId) async {
     if (_favoriteRouteIds.contains(routeId)) {
       _favoriteRouteIds.remove(routeId);
     } else {
       _favoriteRouteIds.add(routeId);
     }
-    _notify();
+    _notifyHud();
     await _prefsRepo.saveFavoriteRouteIds(_favoriteRouteIds.toList()..sort());
   }
 
@@ -128,47 +202,6 @@ class TrackerController extends ChangeNotifier {
     return warning;
   }
 
-  // ---- Lifecycle ----
-
-  Future<void> initialize() async {
-    await _transitRepo.initCatalog();
-    if (_disposed) return;
-
-    final savedFavs = await _prefsRepo.loadFavoriteRouteIds();
-    if (_disposed) return;
-    _favoriteRouteIds
-      ..clear()
-      ..addAll(savedFavs);
-
-    _loadingCatalog = false;
-    _notify();
-
-    await _restoreSavedRoutes();
-
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_disposed || _activeRoutes.isEmpty || _refreshInFlight) return;
-      if (_secondsToRefresh > 0) {
-        _secondsToRefresh--;
-        _notify();
-      }
-      if (_secondsToRefresh <= 0) {
-        refreshAllActiveRoutes();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    _ticker?.cancel();
-    _transitRepo.dispose();
-    super.dispose();
-  }
-
-  void _notify() {
-    if (!_disposed) notifyListeners();
-  }
-
   // ---- Route Management ----
 
   Color _pickNextColor() {
@@ -179,7 +212,6 @@ class TrackerController extends ChangeNotifier {
     return AppTheme.routePalette[_activeRoutes.length % AppTheme.routePalette.length];
   }
 
-  /// Adds a route to the map. Returns an optional warning string if max limit reached.
   Future<String?> addRoute(
     BusRoute route, {
     RouteDirectionFilter initialFilter = RouteDirectionFilter.all,
@@ -208,12 +240,12 @@ class TrackerController extends ChangeNotifier {
 
     _activeRoutes[route.routeId] = state;
     _errorMessage = null;
-    _notify();
+    _notifyStaticMap();
+    _notifyHud();
 
     if (focusCamera) onFocusRouteRequested?.call(state);
     if (persist) _persistActiveRoutes();
 
-    // Load road geometry & schedule asynchronously without blocking live bus markers
     if (state.geometry == null) {
       _transitRepo
           .fetchRoadGeometry(
@@ -224,7 +256,7 @@ class TrackerController extends ChangeNotifier {
           .then((geom) {
         if (_disposed || !_activeRoutes.containsKey(route.routeId)) return;
         state.geometry = geom;
-        _notify();
+        _notifyStaticMap();
       });
     }
 
@@ -232,13 +264,12 @@ class TrackerController extends ChangeNotifier {
       if (_disposed || !_activeRoutes.containsKey(route.routeId)) return;
       if (sched != null) {
         state.schedule = sched;
-        _notify();
+        _notifyHud();
       }
     });
 
     await _pollSingleRoute(state, forceRefresh: true);
-    _secondsToRefresh = TransitConstants.liveRefreshInterval.inSeconds;
-    _notify();
+    countdownNotifier.value = TransitConstants.liveRefreshInterval.inSeconds;
     return null;
   }
 
@@ -246,16 +277,20 @@ class TrackerController extends ChangeNotifier {
     _activeRoutes.remove(routeId);
     _animatedBuses.removeWhere((k, _) => k.startsWith('$routeId:'));
     if (_activeRoutes.isEmpty) _errorMessage = null;
-    _notify();
+    _notifyStaticMap();
+    _notifyBusLayer();
+    _notifyHud();
     _persistActiveRoutes();
   }
 
   void setRouteFilter(int routeId, RouteDirectionFilter filter) {
     final st = _activeRoutes[routeId];
-    if (st == null) return;
+    if (st == null || st.filter == filter) return;
     st.filter = filter;
     _syncAnimatedBuses(animate: false);
-    _notify();
+    _notifyStaticMap();
+    _notifyBusLayer();
+    _notifyHud();
     _persistActiveRoutes();
   }
 
@@ -264,22 +299,54 @@ class TrackerController extends ChangeNotifier {
     if (st != null) onFocusRouteRequested?.call(st);
   }
 
-  // ---- Live Polling & Animation Sync ----
+  /// Fast O(N) spatial hit-test to find the nearest visible bus stop to a tap point.
+  ({BusStop stop, String routeName, bool isReturn})? hitTestStop(
+    LatLng tapPoint, {
+    double maxDistanceMeters = 90.0,
+  }) {
+    ({BusStop stop, String routeName, bool isReturn})? best;
+    var bestDist = maxDistanceMeters;
+
+    for (final st in _activeRoutes.values) {
+      final tSeq = st.directions.turnaroundSeq;
+      for (final stop in st.stations) {
+        final isReturn = stop.sequence > tSeq;
+        if (st.filter == RouteDirectionFilter.outbound && isReturn) continue;
+        if (st.filter == RouteDirectionFilter.returnDir && stop.sequence < tSeq) {
+          continue;
+        }
+        final d = GeoUtils.haversineMeters(
+          tapPoint.latitude,
+          tapPoint.longitude,
+          stop.latitude,
+          stop.longitude,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          best = (stop: stop, routeName: st.route.name, isReturn: isReturn);
+        }
+      }
+    }
+    return best;
+  }
+
+  // ---- Live Polling & Smart Diff Animation ----
 
   Future<void> refreshAllActiveRoutes({bool forceRefresh = true}) async {
     if (_refreshInFlight || _activeRoutes.isEmpty) return;
     _refreshInFlight = true;
-    _notify();
+    _notifyHud();
 
     try {
       for (final st in _activeRoutes.values.toList()) {
+        if (_disposed || _appPaused) break;
         await _pollSingleRoute(st, forceRefresh: forceRefresh);
       }
     } finally {
       if (!_disposed) {
         _refreshInFlight = false;
-        _secondsToRefresh = TransitConstants.liveRefreshInterval.inSeconds;
-        _notify();
+        countdownNotifier.value = TransitConstants.liveRefreshInterval.inSeconds;
+        _notifyHud();
       }
     }
   }
@@ -297,21 +364,31 @@ class TrackerController extends ChangeNotifier {
         forceRefresh: forceRefresh,
       );
       if (_disposed) return;
+
+      final countChanged = st.allBuses.length != buses.length;
       st.allBuses = buses;
       _lastUpdated = DateTime.now();
       _errorMessage = null;
-      _syncAnimatedBuses(animate: true);
-      _notify();
+
+      final anyMoved = _syncAnimatedBuses(animate: true);
+      if (anyMoved || countChanged) {
+        _notifyBusLayer();
+      }
+      _notifyHud();
     } catch (e) {
       if (_disposed) return;
       _errorMessage = 'app.uscc.mn:63002 холболтын алдаа: $e';
-      _notify();
+      _notifyHud();
     }
   }
 
-  void _syncAnimatedBuses({required bool animate}) {
+  /// Syncs animated bus states and returns `true` ONLY if any bus appeared,
+  /// disappeared, or moved — avoiding pointless 60 FPS animation ticks when buses are stationary!
+  bool _syncAnimatedBuses({required bool animate}) {
     final nextKeys = <String>{};
     final t = Curves.easeInOut.transform(readAnimationProgress?.call() ?? 1.0);
+    var anyMoved = false;
+    var structureChanged = false;
 
     for (final st in _activeRoutes.values) {
       for (final bus in st.visibleBuses) {
@@ -322,6 +399,7 @@ class TrackerController extends ChangeNotifier {
 
         final prev = _animatedBuses[key];
         if (prev == null || !animate) {
+          structureChanged = true;
           _animatedBuses[key] = AnimatedBusState(
             from: target,
             to: target,
@@ -339,11 +417,19 @@ class TrackerController extends ChangeNotifier {
           final curHeading =
               prev.fromHeading + (prev.toHeading - prev.fromHeading) * t;
 
+          final moved = (target.latitude - curLat).abs() > 1e-6 ||
+              (target.longitude - curLon).abs() > 1e-6 ||
+              (targetHeading - (curHeading % 360)).abs() > 1.5;
+
+          if (moved) anyMoved = true;
+
           _animatedBuses[key] = AnimatedBusState(
-            from: LatLng(curLat, curLon),
+            from: moved ? LatLng(curLat, curLon) : target,
             to: target,
-            fromHeading: curHeading,
-            toHeading: GeoUtils.shortestAngleTarget(curHeading, targetHeading),
+            fromHeading: moved ? curHeading : targetHeading,
+            toHeading: moved
+                ? GeoUtils.shortestAngleTarget(curHeading, targetHeading)
+                : targetHeading,
             bus: bus,
             color: st.color,
             routeName: st.route.name,
@@ -352,10 +438,14 @@ class TrackerController extends ChangeNotifier {
       }
     }
 
+    final prevLen = _animatedBuses.length;
     _animatedBuses.removeWhere((k, _) => !nextKeys.contains(k));
-    if (animate) {
+    if (_animatedBuses.length != prevLen) structureChanged = true;
+
+    if (animate && anyMoved) {
       onAnimationRequested?.call();
     }
+    return anyMoved || structureChanged;
   }
 
   // ---- Nearby Stops & GPS ----
@@ -368,7 +458,8 @@ class TrackerController extends ChangeNotifier {
       radiusMeters: _nearbyRadiusMeters,
       limit: 15,
     );
-    _notify();
+    _notifyStaticMap();
+    _notifyHud();
   }
 
   void setNearbyRadius(double radiusMeters, LatLng fallbackCenter) {
@@ -376,8 +467,6 @@ class TrackerController extends ChangeNotifier {
     updateNearbySearch(_nearbyCenter ?? fallbackCenter);
   }
 
-  /// Resolves user GPS coordinates and updates nearby stops.
-  /// Returns `(targetLocation, optionalStatusNotice)`.
   Future<({LatLng target, String? notice})> locateAndSearchNearby(
     LatLng fallbackCenter,
   ) async {

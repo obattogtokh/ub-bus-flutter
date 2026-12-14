@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
@@ -7,7 +8,7 @@ class LiveStatusBar extends StatelessWidget {
   final int totalVisibleBuses;
   final String lastUpdatedText;
   final bool refreshInFlight;
-  final int secondsToRefresh;
+  final ValueListenable<int> countdownListenable;
   final bool hasError;
   final VoidCallback onLocateTap;
   final VoidCallback onRefreshTap;
@@ -18,7 +19,7 @@ class LiveStatusBar extends StatelessWidget {
     required this.totalVisibleBuses,
     required this.lastUpdatedText,
     required this.refreshInFlight,
-    required this.secondsToRefresh,
+    required this.countdownListenable,
     required this.hasError,
     required this.onLocateTap,
     required this.onRefreshTap,
@@ -51,23 +52,41 @@ class LiveStatusBar extends StatelessWidget {
                   decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  hasActiveRoutes
-                      ? '$totalVisibleBuses автобус · $lastUpdatedText'
-                      : 'Чиглэл сонгоно уу',
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                ),
-                const Spacer(),
-                if (hasActiveRoutes)
-                  Text(
-                    refreshInFlight ? 'Татаж байна...' : '${secondsToRefresh}s',
-                    style: const TextStyle(
-                      color: AppTheme.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'monospace',
-                    ),
+                Expanded(
+                  child: Text(
+                    hasActiveRoutes
+                        ? '$totalVisibleBuses автобус · $lastUpdatedText'
+                        : 'Чиглэл сонгоно уу',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                   ),
+                ),
+                if (hasActiveRoutes) ...[
+                  const SizedBox(width: 8),
+                  refreshInFlight
+                      ? const Text(
+                          '•••',
+                          style: TextStyle(
+                            color: AppTheme.accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: 'monospace',
+                          ),
+                        )
+                      : ValueListenableBuilder<int>(
+                          valueListenable: countdownListenable,
+                          builder: (_, sec, _) => Text(
+                            '${sec}s',
+                            style: const TextStyle(
+                              color: AppTheme.accent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ),
+                ],
               ],
             ),
           ),

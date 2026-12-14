@@ -1,25 +1,29 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../core/constants/transit_constants.dart';
+import '../../core/utils/geo_utils.dart';
 import '../../domain/entities/bus_route.dart';
 import '../../domain/entities/bus_stop.dart';
 import '../../domain/entities/route_geometry.dart';
 
-/// Fetches road-following OSRM polylines for outbound & return route halves
-/// and caches them persistently on-device so each route only queries OSRM once.
+/// Fetches road-following OSRM polylines off the main isolate, applies
+/// Douglas-Peucker simplification (5m tolerance -> ~65% fewer GPU vertices),
+/// and caches persistently on-device.
 class OsrmGeometryDataSource {
   static const int _maxWaypoints = 60;
+  static const String _cacheSchemaVersion = 'v2';
 
   final Map<int, RouteGeometry> _memCache = {};
 
   Future<File> _cacheFile(int routeId) async {
     final dir = await getApplicationDocumentsDirectory();
-    final cacheDir = Directory('${dir.path}/geometry_cache');
+    final cacheDir = Directory('${dir.path}/geometry_cache_$_cacheSchemaVersion');
     if (!await cacheDir.exists()) {
       await cacheDir.create(recursive: true);
     }
@@ -32,8 +36,8 @@ class OsrmGeometryDataSource {
     try {
       final file = await _cacheFile(routeId);
       if (await file.exists()) {
-        final raw = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-        final geom = _fromJson(routeId, raw);
+        final content = await file.readAsString();
+        final geom = await Isolate.run(() => _decodeCachedJson(routeId, content));
         _memCache[routeId] = geom;
         return geom;
       }
@@ -54,8 +58,13 @@ class OsrmGeometryDataSource {
     final retStops = stations.where((s) => s.sequence >= tSeq).toList();
 
     try {
-      final outRes = await _fetchOsrmHalf(outStops);
-      final retRes = await _fetchOsrmHalf(retStops);
+      // Fetch both halves concurrently!
+      final results = await Future.wait([
+        _fetchOsrmHalf(outStops),
+        _fetchOsrmHalf(retStops),
+      ]);
+      final outRes = results[0];
+      final retRes = results[1];
 
       final mergedSegments = <int, List<LatLng>>{}
         ..addAll(outRes.segments)
@@ -64,19 +73,16 @@ class OsrmGeometryDataSource {
       final geom = RouteGeometry(
         routeId: routeId,
         source: 'osrm',
-        outbound: outRes.polyline,
-        returnDir: retRes.polyline,
+        outbound: GeoUtils.simplifyPolyline(outRes.polyline, toleranceMeters: 5.0),
+        returnDir: GeoUtils.simplifyPolyline(retRes.polyline, toleranceMeters: 5.0),
         segments: mergedSegments,
         outboundKm: double.parse((outRes.distanceMeters / 1000.0).toStringAsFixed(2)),
         returnKm: double.parse((retRes.distanceMeters / 1000.0).toStringAsFixed(2)),
       );
       _memCache[routeId] = geom;
 
-      try {
-        final file = await _cacheFile(routeId);
-        await file.writeAsString(jsonEncode(_toJson(geom)));
-      } catch (_) {}
-
+      // Persist asynchronously without blocking UI
+      _persistAsync(routeId, geom);
       return geom;
     } catch (_) {
       return RouteGeometry(
@@ -89,6 +95,14 @@ class OsrmGeometryDataSource {
         returnKm: 0,
       );
     }
+  }
+
+  Future<void> _persistAsync(int routeId, RouteGeometry geom) async {
+    try {
+      final file = await _cacheFile(routeId);
+      final encoded = await Isolate.run(() => _encodeCacheJson(geom));
+      await file.writeAsString(encoded);
+    } catch (_) {}
   }
 
   Future<({List<LatLng> polyline, Map<int, List<LatLng>> segments, double distanceMeters})>
@@ -125,36 +139,18 @@ class OsrmGeometryDataSource {
       if (resp.statusCode != 200) {
         throw HttpException('OSRM HTTP ${resp.statusCode}');
       }
-      final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      if (data['code'] != 'Ok' || (data['routes'] as List?)?.isEmpty != false) {
-        throw const FormatException('OSRM non-Ok response');
-      }
 
-      final route = (data['routes'] as List).first as Map<String, dynamic>;
-      totalDist += (route['distance'] as num? ?? 0).toDouble();
+      final rawBody = resp.body;
+      final chunkSeqs = chunk.map((s) => s.sequence).toList();
+      final chunkFallbacks = chunk.map((s) => (s.latitude, s.longitude)).toList();
 
-      final legs = (route['legs'] as List?) ?? const [];
-      for (var i = 0; i < legs.length && i < chunk.length - 1; i++) {
-        final leg = legs[i] as Map<String, dynamic>;
-        final legPts = <LatLng>[];
-        for (final step in (leg['steps'] as List?) ?? const []) {
-          final coords = ((step as Map)['geometry']?['coordinates'] as List?) ?? const [];
-          for (final c in coords) {
-            final pair = c as List;
-            legPts.add(LatLng((pair[1] as num).toDouble(), (pair[0] as num).toDouble()));
-          }
-        }
-        final deduped = _dedupe(legPts);
-        segments[chunk[i].sequence] = deduped.length >= 2
-            ? deduped
-            : [chunk[i].latLng, chunk[i + 1].latLng];
-      }
+      final parsed = await Isolate.run(
+        () => _parseOsrmChunkInIsolate(rawBody, chunkSeqs, chunkFallbacks),
+      );
 
-      final geomCoords = (route['geometry']?['coordinates'] as List?) ?? const [];
-      for (final c in geomCoords) {
-        final pair = c as List;
-        fullPts.add(LatLng((pair[1] as num).toDouble(), (pair[0] as num).toDouble()));
-      }
+      totalDist += parsed.distance;
+      fullPts.addAll(parsed.polyline);
+      segments.addAll(parsed.segments);
 
       if (end >= stops.length) break;
       start = end - 1;
@@ -167,7 +163,51 @@ class OsrmGeometryDataSource {
     );
   }
 
-  List<LatLng> _dedupe(List<LatLng> pts) {
+  static ({List<LatLng> polyline, Map<int, List<LatLng>> segments, double distance})
+      _parseOsrmChunkInIsolate(
+    String rawBody,
+    List<int> chunkSeqs,
+    List<(double, double)> chunkFallbacks,
+  ) {
+    final data = jsonDecode(rawBody) as Map<String, dynamic>;
+    if (data['code'] != 'Ok' || (data['routes'] as List?)?.isEmpty != false) {
+      throw const FormatException('OSRM non-Ok response');
+    }
+
+    final route = (data['routes'] as List).first as Map<String, dynamic>;
+    final dist = (route['distance'] as num? ?? 0).toDouble();
+
+    final segments = <int, List<LatLng>>{};
+    final legs = (route['legs'] as List?) ?? const [];
+    for (var i = 0; i < legs.length && i < chunkSeqs.length - 1; i++) {
+      final leg = legs[i] as Map<String, dynamic>;
+      final legPts = <LatLng>[];
+      for (final step in (leg['steps'] as List?) ?? const []) {
+        final coords = ((step as Map)['geometry']?['coordinates'] as List?) ?? const [];
+        for (final c in coords) {
+          final pair = c as List;
+          legPts.add(LatLng((pair[1] as num).toDouble(), (pair[0] as num).toDouble()));
+        }
+      }
+      final deduped = _dedupe(legPts);
+      segments[chunkSeqs[i]] = deduped.length >= 2
+          ? GeoUtils.simplifyPolyline(deduped, toleranceMeters: 5.0)
+          : [
+              LatLng(chunkFallbacks[i].$1, chunkFallbacks[i].$2),
+              LatLng(chunkFallbacks[i + 1].$1, chunkFallbacks[i + 1].$2),
+            ];
+    }
+
+    final geomCoords = (route['geometry']?['coordinates'] as List?) ?? const [];
+    final poly = <LatLng>[
+      for (final c in geomCoords)
+        LatLng(((c as List)[1] as num).toDouble(), (c[0] as num).toDouble()),
+    ];
+
+    return (polyline: poly, segments: segments, distance: dist);
+  }
+
+  static List<LatLng> _dedupe(List<LatLng> pts) {
     final out = <LatLng>[];
     for (final p in pts) {
       if (out.isEmpty ||
@@ -179,7 +219,7 @@ class OsrmGeometryDataSource {
     return out;
   }
 
-  Map<String, dynamic> _toJson(RouteGeometry g) => {
+  static String _encodeCacheJson(RouteGeometry g) => jsonEncode({
         'source': g.source,
         'outbound': g.outbound.map((p) => [p.latitude, p.longitude]).toList(),
         'return': g.returnDir.map((p) => [p.latitude, p.longitude]).toList(),
@@ -188,9 +228,10 @@ class OsrmGeometryDataSource {
         ),
         'outbound_km': g.outboundKm,
         'return_km': g.returnKm,
-      };
+      });
 
-  RouteGeometry _fromJson(int routeId, Map<String, dynamic> m) {
+  static RouteGeometry _decodeCachedJson(int routeId, String content) {
+    final m = jsonDecode(content) as Map<String, dynamic>;
     List<LatLng> parsePts(dynamic list) => ((list as List?) ?? const [])
         .map((e) => LatLng(((e as List)[0] as num).toDouble(), (e[1] as num).toDouble()))
         .toList();

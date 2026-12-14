@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:ub_bus_flutter/core/utils/geo_utils.dart';
 import 'package:ub_bus_flutter/data/datasources/csv_transit_datasource.dart';
 import 'package:ub_bus_flutter/data/datasources/ub_tcp_client.dart';
 import 'package:ub_bus_flutter/data/protocol/ub_packet.dart';
@@ -50,6 +52,25 @@ void main() {
 
     final nearby = ds.findNearbyStops(47.9184, 106.9177, radiusMeters: 500);
     expect(nearby.length, greaterThanOrEqualTo(3));
+  });
+
+  test('Douglas-Peucker simplification reduces collinear road vertices while preserving bends', () {
+    final pts = <LatLng>[
+      const LatLng(47.91800, 106.90000),
+      const LatLng(47.91800, 106.90200),
+      const LatLng(47.91800, 106.90400),
+      const LatLng(47.91800, 106.90600),
+      const LatLng(47.91800, 106.90800),
+      // Sharp corner north
+      const LatLng(47.92100, 106.90800),
+      const LatLng(47.92400, 106.90800),
+    ];
+    final simplified = GeoUtils.simplifyPolyline(pts, toleranceMeters: 5.0);
+    // Should reduce 7 points down to just the 3 key vertices: start, corner, end!
+    expect(simplified.length, 3);
+    expect(simplified[0], pts.first);
+    expect(simplified[1], const LatLng(47.91800, 106.90800));
+    expect(simplified[2], pts.last);
   });
 
   test('Live Dart TCP connection directly to app.uscc.mn:63002 (05/17 + 05/25)', () async {

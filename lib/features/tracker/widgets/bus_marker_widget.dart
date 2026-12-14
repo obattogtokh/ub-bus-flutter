@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+/// Ultra-lightweight directional bus marker painted in a single Canvas pass
+/// wrapped in a [RepaintBoundary] (no GPU blur shadow overdraw).
 class DirectionalBusMarker extends StatelessWidget {
   final Color color;
   final String label;
@@ -18,109 +20,127 @@ class DirectionalBusMarker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radians = (headingDegrees ?? 0) * math.pi / 180.0;
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Transform.rotate(
-            angle: radians,
-            child: SizedBox(
-              width: 34,
-              height: 36,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (headingDegrees != null)
-                    Positioned(
-                      top: 0,
-                      child: CustomPaint(
-                        size: const Size(14, 10),
-                        painter: _ArrowTipPainter(color),
-                      ),
-                    ),
-                  Positioned(
-                    bottom: 2,
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2.2),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x88000000),
-                            blurRadius: 6,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.directions_bus_rounded,
-                        size: 14,
-                        color: Colors.white,
-                      ),
-                    ),
+    return RepaintBoundary(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CustomPaint(
+              size: const Size(34, 34),
+              painter: _BusIconCanvasPainter(
+                color: color,
+                headingRadians: headingDegrees != null
+                    ? headingDegrees! * math.pi / 180.0
+                    : null,
+              ),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xEE0F172A),
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: color, width: 1.1),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    height: 1.15,
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: const Color(0xEE0F172A),
-              borderRadius: BorderRadius.circular(5),
-              border: Border.all(color: color, width: 1.2),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                height: 1.15,
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
-class _ArrowTipPainter extends CustomPainter {
+class _BusIconCanvasPainter extends CustomPainter {
   final Color color;
-  const _ArrowTipPainter(this.color);
+  final double? headingRadians;
+
+  const _BusIconCanvasPainter({
+    required this.color,
+    required this.headingRadians,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(size.width / 2, 0)
-      ..lineTo(size.width, size.height)
-      ..lineTo(0, size.height)
-      ..close();
+    final cx = size.width / 2;
+    final cy = size.height / 2 + 1;
 
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill,
+    canvas.save();
+    canvas.translate(cx, cy);
+    if (headingRadians != null) {
+      canvas.rotate(headingRadians!);
+    }
+
+    // Subtle crisp drop ring (cheap solid fill, no expensive blur filter)
+    canvas.drawCircle(
+      const Offset(0, 1.5),
+      12.5,
+      Paint()..color = const Color(0x55000000),
     );
-    canvas.drawPath(
-      path,
+
+    // Direction chevron arrow tip pointing North (0 rad)
+    if (headingRadians != null) {
+      final arrow = Path()
+        ..moveTo(0, -17.5)
+        ..lineTo(6.5, -8.5)
+        ..lineTo(-6.5, -8.5)
+        ..close();
+      canvas.drawPath(arrow, Paint()..color = color);
+      canvas.drawPath(
+        arrow,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    // Main bus badge circle
+    canvas.drawCircle(Offset.zero, 11.5, Paint()..color = color);
+    canvas.drawCircle(
+      Offset.zero,
+      11.5,
       Paint()
         ..color = Colors.white
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..strokeJoin = StrokeJoin.round,
+        ..strokeWidth = 2.0,
     );
+
+    // Minimal crisp bus silhouette inside the badge (zero icon font lookup!)
+    final bodyRect = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-5, -5.5, 10, 11),
+      const Radius.circular(2.2),
+    );
+    canvas.drawRRect(bodyRect, Paint()..color = Colors.white);
+
+    final windshield = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-3.6, -4.0, 7.2, 4.2),
+      const Radius.circular(1.0),
+    );
+    canvas.drawRRect(windshield, Paint()..color = color);
+
+    final lampPaint = Paint()..color = color;
+    canvas.drawCircle(const Offset(-2.6, 2.8), 1.0, lampPaint);
+    canvas.drawCircle(const Offset(2.6, 2.8), 1.0, lampPaint);
+
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_ArrowTipPainter oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(_BusIconCanvasPainter old) =>
+      old.color != color || old.headingRadians != headingRadians;
 }

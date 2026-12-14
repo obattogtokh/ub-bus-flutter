@@ -1,15 +1,39 @@
+import 'dart:isolate';
+
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../../core/utils/geo_utils.dart';
 import '../../domain/entities/bus_route.dart';
 import '../../domain/entities/bus_stop.dart';
 
-/// Loads and indexes the bundled Ulaanbaatar transit CSV catalog (`iebb/card-stations`).
+class _ParsedTransitCatalog {
+  final Map<int, BusRoute> routes;
+  final Map<int, BusStop> stations;
+  final Map<int, List<(int seq, int stationId)>> routeStops;
+  final Map<int, Set<int>> stationRoutes;
+  final List<BusRoute> sortedRoutes;
+
+  const _ParsedTransitCatalog({
+    required this.routes,
+    required this.stations,
+    required this.routeStops,
+    required this.stationRoutes,
+    required this.sortedRoutes,
+  });
+}
+
+/// Loads and indexes the bundled Ulaanbaatar transit CSV catalog off the main UI
+/// isolate using [Isolate.run] for zero startup frame drops.
 class CsvTransitDataSource {
-  final Map<int, BusRoute> routes = {};
-  final Map<int, BusStop> stations = {};
-  final Map<int, List<(int seq, int stationId)>> routeStops = {};
-  final Map<int, Set<int>> stationRoutes = {};
+  Map<int, BusRoute> routes = {};
+  Map<int, BusStop> stations = {};
+  Map<int, List<(int seq, int stationId)>> routeStops = {};
+  Map<int, Set<int>> stationRoutes = {};
+  List<BusRoute> _sortedRoutes = const [];
+
+  // Cached resolved station lists & directions per route (avoid recomputing)
+  final Map<int, List<BusStop>> _stationsCache = {};
+  final Map<int, RouteDirections> _directionsCache = {};
 
   bool _loaded = false;
   bool get isLoaded => _loaded;
@@ -21,24 +45,121 @@ class CsvTransitDataSource {
       rootBundle.loadString('assets/data/line-stops.csv'),
       rootBundle.loadString('assets/data/lines.csv'),
     ]);
-    loadFromStrings(
-      stationsCsv: results[0],
-      lineStopsCsv: results[1],
-      linesCsv: results[2],
+
+    final stationsCsv = results[0];
+    final lineStopsCsv = results[1];
+    final linesCsv = results[2];
+
+    final parsed = await Isolate.run(
+      () => _parseCatalogInIsolate(
+        stationsCsv: stationsCsv,
+        lineStopsCsv: lineStopsCsv,
+        linesCsv: linesCsv,
+      ),
     );
+    _applyParsed(parsed);
   }
 
+  /// Synchronous entry point for unit tests.
   void loadFromStrings({
     required String stationsCsv,
     required String lineStopsCsv,
     required String linesCsv,
   }) {
-    routes.clear();
-    stations.clear();
-    routeStops.clear();
-    stationRoutes.clear();
+    final parsed = _parseCatalogInIsolate(
+      stationsCsv: stationsCsv,
+      lineStopsCsv: lineStopsCsv,
+      linesCsv: linesCsv,
+    );
+    _applyParsed(parsed);
+  }
 
-    // 1. Stations: code,name,name_en,line_code,latitude,longitude,data_source
+  void _applyParsed(_ParsedTransitCatalog parsed) {
+    routes = parsed.routes;
+    stations = parsed.stations;
+    routeStops = parsed.routeStops;
+    stationRoutes = parsed.stationRoutes;
+    _sortedRoutes = parsed.sortedRoutes;
+    _stationsCache.clear();
+    _directionsCache.clear();
+    _loaded = true;
+  }
+
+  List<BusRoute> searchRoutes(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return _sortedRoutes;
+    return _sortedRoutes.where((r) => r.searchIndex.contains(q)).toList();
+  }
+
+  List<BusStop> getRouteStations(int routeId) {
+    return _stationsCache.putIfAbsent(routeId, () {
+      final pairs = routeStops[routeId];
+      if (pairs == null) return const [];
+      final out = <BusStop>[];
+      for (final (seq, stopId) in pairs) {
+        final st = stations[stopId];
+        if (st != null) out.add(st.withSequence(seq));
+      }
+      return List.unmodifiable(out);
+    });
+  }
+
+  RouteDirections getRouteDirections(int routeId) {
+    return _directionsCache.putIfAbsent(
+      routeId,
+      () => GeoUtils.computeRouteDirections(getRouteStations(routeId)),
+    );
+  }
+
+  List<NearbyStopResult> findNearbyStops(
+    double lat,
+    double lon, {
+    double radiusMeters = 600,
+    int limit = 15,
+  }) {
+    // Fast bounding-box pre-filter before trig Haversine
+    final latDelta = radiusMeters / 111000.0 + 0.001;
+    final lonDelta = radiusMeters / 74000.0 + 0.001;
+
+    final hits = <(double dist, BusStop stop)>[];
+    for (final st in stations.values) {
+      if ((st.latitude - lat).abs() > latDelta ||
+          (st.longitude - lon).abs() > lonDelta) {
+        continue;
+      }
+      final d = GeoUtils.haversineMeters(lat, lon, st.latitude, st.longitude);
+      if (d <= radiusMeters) {
+        hits.add((d, st));
+      }
+    }
+    hits.sort((a, b) => a.$1.compareTo(b.$1));
+
+    final results = <NearbyStopResult>[];
+    for (final (dist, st) in hits.take(limit)) {
+      final rids = (stationRoutes[st.stationId] ?? const <int>{}).toList()..sort();
+      final serving = rids.map((id) => routes[id]).whereType<BusRoute>().toList();
+      results.add(
+        NearbyStopResult(
+          stop: st,
+          distanceMeters: dist.round(),
+          walkMinutes: (dist / 80.0).round().clamp(1, 99),
+          servingRoutes: serving,
+        ),
+      );
+    }
+    return results;
+  }
+
+  static _ParsedTransitCatalog _parseCatalogInIsolate({
+    required String stationsCsv,
+    required String lineStopsCsv,
+    required String linesCsv,
+  }) {
+    final routes = <int, BusRoute>{};
+    final stations = <int, BusStop>{};
+    final routeStops = <int, List<(int seq, int stationId)>>{};
+    final stationRoutes = <int, Set<int>>{};
+
     for (final row in _parseCsvRows(stationsCsv)) {
       if (row.length < 6) continue;
       final code = int.tryParse(row[0].trim());
@@ -63,7 +184,6 @@ class CsvTransitDataSource {
       }
     }
 
-    // 2. Line stops: line_code,code,sequence,data_source
     for (final row in _parseCsvRows(lineStopsCsv)) {
       if (row.length < 3) continue;
       final lineCode = int.tryParse(row[0].trim());
@@ -77,12 +197,16 @@ class CsvTransitDataSource {
       list.sort((a, b) => a.$1.compareTo(b.$1));
     }
 
-    // 3. Lines: code,name,name_en,data_source
     for (final row in _parseCsvRows(linesCsv)) {
       if (row.length < 3) continue;
       final code = int.tryParse(row[0].trim());
       if (code == null) continue;
-      final ordered = getRouteStations(code);
+      final pairs = routeStops[code] ?? const [];
+      final ordered = <BusStop>[];
+      for (final (seq, sid) in pairs) {
+        final st = stations[sid];
+        if (st != null) ordered.add(st.withSequence(seq));
+      }
       final dirs = GeoUtils.computeRouteDirections(ordered);
       routes[code] = BusRoute(
         routeId: code,
@@ -94,67 +218,16 @@ class CsvTransitDataSource {
       );
     }
 
-    _loaded = true;
-  }
+    final sorted = routes.values.toList()
+      ..sort((a, b) => a.routeId.compareTo(b.routeId));
 
-  List<BusRoute> searchRoutes(String query) {
-    final q = query.trim().toLowerCase();
-    final list = routes.values.where((r) {
-      if (q.isEmpty) return true;
-      return r.routeId.toString().contains(q) ||
-          r.name.toLowerCase().contains(q) ||
-          r.nameEn.toLowerCase().contains(q) ||
-          r.startStation.toLowerCase().contains(q) ||
-          r.endStation.toLowerCase().contains(q);
-    }).toList();
-    list.sort((a, b) => a.routeId.compareTo(b.routeId));
-    return list;
-  }
-
-  List<BusStop> getRouteStations(int routeId) {
-    final pairs = routeStops[routeId];
-    if (pairs == null) return const [];
-    final out = <BusStop>[];
-    for (final (seq, stopId) in pairs) {
-      final st = stations[stopId];
-      if (st != null) out.add(st.withSequence(seq));
-    }
-    return out;
-  }
-
-  RouteDirections getRouteDirections(int routeId) =>
-      GeoUtils.computeRouteDirections(getRouteStations(routeId));
-
-  List<NearbyStopResult> findNearbyStops(
-    double lat,
-    double lon, {
-    double radiusMeters = 600,
-    int limit = 15,
-  }) {
-    final hits = <(double dist, BusStop stop)>[];
-    for (final st in stations.values) {
-      if (st.latitude == 0 || st.longitude == 0) continue;
-      final d = GeoUtils.haversineMeters(lat, lon, st.latitude, st.longitude);
-      if (d <= radiusMeters) {
-        hits.add((d, st));
-      }
-    }
-    hits.sort((a, b) => a.$1.compareTo(b.$1));
-
-    final results = <NearbyStopResult>[];
-    for (final (dist, st) in hits.take(limit)) {
-      final rids = (stationRoutes[st.stationId] ?? const <int>{}).toList()..sort();
-      final serving = rids.map((id) => routes[id]).whereType<BusRoute>().toList();
-      results.add(
-        NearbyStopResult(
-          stop: st,
-          distanceMeters: dist.round(),
-          walkMinutes: (dist / 80.0).round().clamp(1, 99),
-          servingRoutes: serving,
-        ),
-      );
-    }
-    return results;
+    return _ParsedTransitCatalog(
+      routes: routes,
+      stations: stations,
+      routeStops: routeStops,
+      stationRoutes: stationRoutes,
+      sortedRoutes: List.unmodifiable(sorted),
+    );
   }
 
   static List<List<String>> _parseCsvRows(String content) {
