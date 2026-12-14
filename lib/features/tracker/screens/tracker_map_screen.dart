@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../../core/constants/transit_constants.dart';
 import '../../../domain/entities/bus_route.dart';
 import '../state/tracked_route_state.dart';
 import '../state/tracker_controller.dart';
 import '../widgets/active_route_chips.dart';
+import '../widgets/active_routes_sheet.dart';
 import '../widgets/detail_sheets.dart';
 import '../widgets/live_status_bar.dart';
 import '../widgets/nearby_stops_sheet.dart';
@@ -46,6 +48,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     _ctrl.readAnimationProgress = () => _busAnimController.value;
     _ctrl.onAnimationRequested = () => _busAnimController.forward(from: 0);
     _ctrl.onFocusRouteRequested = _fitRoute;
+    _ctrl.onFitBoundsRequested = _fitPoints;
     _ctrl.initialize();
   }
 
@@ -63,17 +66,19 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     _ctrl.onAnimationRequested = null;
     _ctrl.readAnimationProgress = null;
     _ctrl.onFocusRouteRequested = null;
+    _ctrl.onFitBoundsRequested = null;
     _busAnimController.dispose();
     super.dispose();
   }
 
-  void _fitRoute(TrackedRouteState st) {
-    final pts = st.fitBoundsPoints;
+  void _fitRoute(TrackedRouteState st) => _fitPoints(st.fitBoundsPoints);
+
+  void _fitPoints(List<LatLng> pts) {
     if (pts.length >= 2) {
       _mapController.fitCamera(
         CameraFit.bounds(
           bounds: LatLngBounds.fromPoints(pts),
-          padding: const EdgeInsets.fromLTRB(32, 160, 32, 90),
+          padding: const EdgeInsets.fromLTRB(32, 150, 32, 90),
         ),
       );
     } else if (pts.length == 1) {
@@ -88,9 +93,8 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     );
   }
 
-  Future<void> _handleAddRoute(BusRoute route) async {
-    final warning = await _ctrl.addRoute(route);
-    if (warning != null) _showSnack(warning);
+  Future<void> _handleToggleRoute(BusRoute route) async {
+    await _ctrl.toggleRoute(route, focusCamera: false);
   }
 
   Future<void> _handleLocateUser() async {
@@ -106,25 +110,27 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
   void _openSearchSheet() {
     showRouteSearchSheet(
       context: context,
+      changes: _ctrl,
       onSearch: _ctrl.searchCatalog,
       isTracked: _ctrl.isRouteTracked,
+      getActiveCount: () => _ctrl.activeRoutes.length,
       isFavorite: _ctrl.isFavorite,
       onToggleFavorite: _ctrl.toggleFavorite,
-      onSelectRoute: _handleAddRoute,
+      onToggleRoute: _handleToggleRoute,
+      onClearAll: _ctrl.clearAllRoutes,
+      onViewOnMap: _ctrl.fitAllActiveRoutes,
     );
   }
 
   void _openSavedSheet() {
     showSavedRoutesSheet(
       context: context,
+      changes: _ctrl,
       getFavorites: () => _ctrl.favoriteRoutes,
       isTracked: _ctrl.isRouteTracked,
-      onSelectRoute: _handleAddRoute,
+      onToggleRoute: _handleToggleRoute,
       onToggleFavorite: _ctrl.toggleFavorite,
-      onShowAllOnMap: () async {
-        final warn = await _ctrl.showAllFavoritesOnMap();
-        if (warn != null) _showSnack(warn);
-      },
+      onShowAllOnMap: _ctrl.showAllFavoritesOnMap,
     );
   }
 
@@ -134,14 +140,25 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     }
     showNearbyStopsSheet(
       context: context,
+      changes: _ctrl,
       getStops: () => _ctrl.nearbyStops,
       getRadiusMeters: () => _ctrl.nearbyRadiusMeters,
       isTracked: _ctrl.isRouteTracked,
+      getActiveCount: () => _ctrl.activeRoutes.length,
       onUseGps: _handleLocateUser,
-      onUseMapCenter: () => _ctrl.updateNearbySearch(_mapController.camera.center),
-      onRadiusChanged: (r) => _ctrl.setNearbyRadius(r, _mapController.camera.center),
+      onUseMapCenter: () =>
+          _ctrl.updateNearbySearch(_mapController.camera.center),
+      onRadiusChanged: (r) =>
+          _ctrl.setNearbyRadius(r, _mapController.camera.center),
       onPanToStop: (pt) => _mapController.move(pt, 15.5),
-      onSelectRoute: _handleAddRoute,
+      onToggleRoute: _handleToggleRoute,
+    );
+  }
+
+  void _openActiveRoutesManager() {
+    showActiveRoutesSheet(
+      context: context,
+      controller: _ctrl,
     );
   }
 
@@ -185,11 +202,11 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
                   ),
                   ActiveRouteChips(
                     routes: _ctrl.activeRoutes.values,
-                    isFavorite: _ctrl.isFavorite,
-                    onToggleFavorite: _ctrl.toggleFavorite,
+                    focusedRouteId: _ctrl.focusedRouteId,
                     onFocusRoute: _ctrl.focusRoute,
-                    onFilterChanged: _ctrl.setRouteFilter,
+                    onCycleFilter: _ctrl.cycleRouteFilter,
                     onRemoveRoute: _ctrl.removeRoute,
+                    onOpenManager: _openActiveRoutesManager,
                   ),
                   if (_ctrl.errorMessage != null)
                     _ErrorBanner(message: _ctrl.errorMessage!),
@@ -208,12 +225,13 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
               child: ListenableBuilder(
                 listenable: _ctrl,
                 builder: (_, _) => LiveStatusBar(
-                  hasActiveRoutes: _ctrl.activeRoutes.isNotEmpty,
+                  activeRouteCount: _ctrl.activeRoutes.length,
                   totalVisibleBuses: _ctrl.totalVisibleBuses,
                   lastUpdatedText: _ctrl.formattedLastUpdated,
                   refreshInFlight: _ctrl.refreshInFlight,
                   countdownListenable: _ctrl.countdownNotifier,
                   hasError: _ctrl.errorMessage != null,
+                  onStatusTap: _openActiveRoutesManager,
                   onLocateTap: _handleLocateUser,
                   onRefreshTap: () =>
                       _ctrl.refreshAllActiveRoutes(forceRefresh: true),

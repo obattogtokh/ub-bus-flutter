@@ -47,6 +47,7 @@ class TrackerController extends ChangeNotifier {
   bool _refreshInFlight = false;
   DateTime? _lastUpdated;
   String? _errorMessage;
+  int? _focusedRouteId;
 
   LatLng? _nearbyCenter;
   double _nearbyRadiusMeters = TransitConstants.defaultNearbyRadiusMeters;
@@ -56,6 +57,7 @@ class TrackerController extends ChangeNotifier {
   VoidCallback? onAnimationRequested;
   double Function()? readAnimationProgress;
   void Function(TrackedRouteState routeState)? onFocusRouteRequested;
+  void Function(List<LatLng> points)? onFitBoundsRequested;
 
   TrackerController({
     required TransitRepository transitRepository,
@@ -70,6 +72,7 @@ class TrackerController extends ChangeNotifier {
   int get secondsToRefresh => countdownNotifier.value;
   DateTime? get lastUpdated => _lastUpdated;
   String? get errorMessage => _errorMessage;
+  int? get focusedRouteId => _focusedRouteId;
   int get catalogRouteCount => _transitRepo.routeCount;
 
   UnmodifiableMapView<int, TrackedRouteState> get activeRoutes =>
@@ -185,21 +188,50 @@ class TrackerController extends ChangeNotifier {
     await _prefsRepo.saveFavoriteRouteIds(_favoriteRouteIds.toList()..sort());
   }
 
-  Future<String?> showAllFavoritesOnMap() async {
-    String? warning;
+  Future<void> showAllFavoritesOnMap() async {
     for (final route in favoriteRoutes) {
       if (_activeRoutes.containsKey(route.routeId)) continue;
-      if (_activeRoutes.length >= TransitConstants.maxActiveRoutes) {
-        warning =
-            'Хамгийн ихдээ ${TransitConstants.maxActiveRoutes} чиглэл зэрэг харах боломжтой.';
-        break;
-      }
       await addRoute(route, focusCamera: false);
     }
-    if (_activeRoutes.isNotEmpty) {
-      onFocusRouteRequested?.call(_activeRoutes.values.first);
+    fitAllActiveRoutes();
+  }
+
+  Future<void> toggleRoute(BusRoute route, {bool focusCamera = false}) async {
+    if (_activeRoutes.containsKey(route.routeId)) {
+      removeRoute(route.routeId);
+    } else {
+      await addRoute(route, focusCamera: focusCamera);
     }
-    return warning;
+  }
+
+  void clearAllRoutes() {
+    if (_activeRoutes.isEmpty) return;
+    _activeRoutes.clear();
+    _animatedBuses.clear();
+    _focusedRouteId = null;
+    _errorMessage = null;
+    _notifyStaticMap();
+    _notifyBusLayer();
+    _notifyHud();
+    _persistActiveRoutes();
+  }
+
+  void fitAllActiveRoutes() {
+    if (_activeRoutes.isEmpty) return;
+    if (_activeRoutes.length == 1) {
+      onFocusRouteRequested?.call(_activeRoutes.values.first);
+      return;
+    }
+    final allPts = <LatLng>[];
+    for (final st in _activeRoutes.values) {
+      allPts.addAll(st.fitBoundsPoints);
+    }
+    if (allPts.isNotEmpty) {
+      _focusedRouteId = null;
+      _notifyStaticMap();
+      _notifyHud();
+      onFitBoundsRequested?.call(allPts);
+    }
   }
 
   // ---- Route Management ----
@@ -219,11 +251,8 @@ class TrackerController extends ChangeNotifier {
     bool focusCamera = true,
   }) async {
     if (_activeRoutes.containsKey(route.routeId)) {
-      if (focusCamera) onFocusRouteRequested?.call(_activeRoutes[route.routeId]!);
+      if (focusCamera) focusRoute(route.routeId);
       return null;
-    }
-    if (_activeRoutes.length >= TransitConstants.maxActiveRoutes) {
-      return 'Хамгийн ихдээ ${TransitConstants.maxActiveRoutes} чиглэл зэрэг харах боломжтой.';
     }
 
     final stations = _transitRepo.getRouteStations(route.routeId);
@@ -239,6 +268,9 @@ class TrackerController extends ChangeNotifier {
     if (_disposed) return null;
 
     _activeRoutes[route.routeId] = state;
+    if (focusCamera || _activeRoutes.length == 1) {
+      _focusedRouteId = route.routeId;
+    }
     _errorMessage = null;
     _notifyStaticMap();
     _notifyHud();
@@ -268,7 +300,7 @@ class TrackerController extends ChangeNotifier {
       }
     });
 
-    await _pollSingleRoute(state, forceRefresh: true);
+    await _pollSingleRoute(state, forceRefresh: true, syncImmediately: true);
     countdownNotifier.value = TransitConstants.liveRefreshInterval.inSeconds;
     return null;
   }
@@ -276,6 +308,9 @@ class TrackerController extends ChangeNotifier {
   void removeRoute(int routeId) {
     _activeRoutes.remove(routeId);
     _animatedBuses.removeWhere((k, _) => k.startsWith('$routeId:'));
+    if (_focusedRouteId == routeId) {
+      _focusedRouteId = _activeRoutes.isNotEmpty ? _activeRoutes.keys.last : null;
+    }
     if (_activeRoutes.isEmpty) _errorMessage = null;
     _notifyStaticMap();
     _notifyBusLayer();
@@ -294,9 +329,26 @@ class TrackerController extends ChangeNotifier {
     _persistActiveRoutes();
   }
 
+  void cycleRouteFilter(int routeId) {
+    final st = _activeRoutes[routeId];
+    if (st == null) return;
+    final next = switch (st.filter) {
+      RouteDirectionFilter.all => RouteDirectionFilter.outbound,
+      RouteDirectionFilter.outbound => RouteDirectionFilter.returnDir,
+      RouteDirectionFilter.returnDir => RouteDirectionFilter.all,
+    };
+    setRouteFilter(routeId, next);
+  }
+
   void focusRoute(int routeId) {
     final st = _activeRoutes[routeId];
-    if (st != null) onFocusRouteRequested?.call(st);
+    if (st == null) return;
+    if (_focusedRouteId != routeId) {
+      _focusedRouteId = routeId;
+      _notifyStaticMap();
+      _notifyHud();
+    }
+    onFocusRouteRequested?.call(st);
   }
 
   /// Fast O(N) spatial hit-test to find the nearest visible bus stop to a tap point.
@@ -337,10 +389,23 @@ class TrackerController extends ChangeNotifier {
     _refreshInFlight = true;
     _notifyHud();
 
+    var anyCountChanged = false;
     try {
       for (final st in _activeRoutes.values.toList()) {
         if (_disposed || _appPaused) break;
-        await _pollSingleRoute(st, forceRefresh: forceRefresh);
+        if (!_activeRoutes.containsKey(st.route.routeId)) continue;
+        final changed = await _pollSingleRoute(
+          st,
+          forceRefresh: forceRefresh,
+          syncImmediately: false,
+        );
+        if (changed) anyCountChanged = true;
+      }
+      if (!_disposed && _activeRoutes.isNotEmpty) {
+        final anyMoved = _syncAnimatedBuses(animate: true);
+        if (anyMoved || anyCountChanged) {
+          _notifyBusLayer();
+        }
       }
     } finally {
       if (!_disposed) {
@@ -351,9 +416,10 @@ class TrackerController extends ChangeNotifier {
     }
   }
 
-  Future<void> _pollSingleRoute(
+  Future<bool> _pollSingleRoute(
     TrackedRouteState st, {
     bool forceRefresh = false,
+    bool syncImmediately = true,
   }) async {
     try {
       final buses = await _transitRepo.fetchLiveBuses(
@@ -363,22 +429,26 @@ class TrackerController extends ChangeNotifier {
         segmentGeometries: st.geometry?.segments,
         forceRefresh: forceRefresh,
       );
-      if (_disposed) return;
+      if (_disposed) return false;
 
       final countChanged = st.allBuses.length != buses.length;
       st.allBuses = buses;
       _lastUpdated = DateTime.now();
       _errorMessage = null;
 
-      final anyMoved = _syncAnimatedBuses(animate: true);
-      if (anyMoved || countChanged) {
-        _notifyBusLayer();
+      if (syncImmediately) {
+        final anyMoved = _syncAnimatedBuses(animate: true);
+        if (anyMoved || countChanged) {
+          _notifyBusLayer();
+        }
+        _notifyHud();
       }
-      _notifyHud();
+      return countChanged;
     } catch (e) {
-      if (_disposed) return;
+      if (_disposed) return false;
       _errorMessage = 'app.uscc.mn:63002 холболтын алдаа: $e';
-      _notifyHud();
+      if (syncImmediately) _notifyHud();
+      return false;
     }
   }
 

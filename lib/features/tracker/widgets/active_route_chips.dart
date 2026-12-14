@@ -4,130 +4,195 @@ import '../../../app/app_theme.dart';
 import '../../../domain/entities/bus_route.dart';
 import '../state/tracked_route_state.dart';
 
+/// Clean, compact, overflow-proof strip of active routes with a pinned manager
+/// pill (`≡ N`) on the left so selecting 1 or 15+ routes stays tidy and easy.
 class ActiveRouteChips extends StatelessWidget {
   final Iterable<TrackedRouteState> routes;
-  final bool Function(int routeId) isFavorite;
-  final void Function(int routeId) onToggleFavorite;
+  final int? focusedRouteId;
   final void Function(int routeId) onFocusRoute;
-  final void Function(int routeId, RouteDirectionFilter filter) onFilterChanged;
+  final void Function(int routeId) onCycleFilter;
   final void Function(int routeId) onRemoveRoute;
+  final VoidCallback onOpenManager;
 
   const ActiveRouteChips({
     super.key,
     required this.routes,
-    required this.isFavorite,
-    required this.onToggleFavorite,
+    required this.focusedRouteId,
     required this.onFocusRoute,
-    required this.onFilterChanged,
+    required this.onCycleFilter,
     required this.onRemoveRoute,
+    required this.onOpenManager,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (routes.isEmpty) return const SizedBox.shrink();
-    return SizedBox(
-      height: 54,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        children: routes.map(_buildChip).toList(),
+    final list = routes.toList(growable: false);
+    if (list.isEmpty) return const SizedBox.shrink();
+
+    return MediaQuery.withClampedTextScaling(
+      minScaleFactor: 0.9,
+      maxScaleFactor: 1.12,
+      child: SizedBox(
+        height: 42,
+        child: Row(
+          children: [
+            const SizedBox(width: 10),
+            // Pinned summary/manager button (always accessible even with 10+ routes)
+            Material(
+              color: const Color(0xF20F172A),
+              borderRadius: BorderRadius.circular(12),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onOpenManager,
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: list.length >= 2 ? AppTheme.accent : AppTheme.border,
+                      width: 1.2,
+                    ),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x55000000), blurRadius: 6),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.tune_rounded,
+                        size: 15,
+                        color: AppTheme.accent,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${list.length}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            // Horizontally scrollable compact route pills
+            Expanded(
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(right: 10),
+                itemCount: list.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, i) => _buildCompactChip(list[i]),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildChip(TrackedRouteState st) {
-    final schedText = st.schedule?.shortSummary;
-    return Container(
-      margin: const EdgeInsets.only(right: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: const Color(0xF01E293B),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: st.color, width: 1.5),
-        boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 6)],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GestureDetector(
-            onTap: () => onFocusRoute(st.route.routeId),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+  Widget _buildCompactChip(TrackedRouteState st) {
+    final isFocused = focusedRouteId == st.route.routeId;
+    final dirSymbol = switch (st.filter) {
+      RouteDirectionFilter.all => '⇄',
+      RouteDirectionFilter.outbound => '→',
+      RouteDirectionFilter.returnDir => '←',
+    };
+    final visibleCount = st.visibleBuses.length;
+    final isFiltered = st.filter != RouteDirectionFilter.all;
+
+    return Center(
+      child: GestureDetector(
+        onLongPress: onOpenManager,
+        child: Container(
+          height: 38,
+          padding: const EdgeInsets.fromLTRB(9, 0, 5, 0),
+          decoration: BoxDecoration(
+            color: isFocused
+                ? const Color(0xFA1E293B)
+                : const Color(0xE81E293B),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: st.color,
+              width: isFocused ? 2.0 : 1.2,
+            ),
+            boxShadow: const [
+              BoxShadow(color: Color(0x55000000), blurRadius: 5),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Tap route label -> focus & highlight on map
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onFocusRoute(st.route.routeId),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
                       width: 8,
                       height: 8,
-                      decoration: BoxDecoration(color: st.color, shape: BoxShape.circle),
+                      decoration: BoxDecoration(
+                        color: st.color,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                     const SizedBox(width: 5),
                     Text(
                       st.route.name,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12.5,
+                        color: AppTheme.textPrimary,
+                      ),
                     ),
                   ],
                 ),
-                if (schedText != null)
-                  Text(
-                    schedText,
-                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          _dirPill(st, RouteDirectionFilter.all, '⇄ ${st.allBuses.length}'),
-          const SizedBox(width: 3),
-          _dirPill(st, RouteDirectionFilter.outbound, '→ ${st.outboundCount}'),
-          const SizedBox(width: 3),
-          _dirPill(st, RouteDirectionFilter.returnDir, '← ${st.returnCount}'),
-          const SizedBox(width: 4),
-          InkWell(
-            onTap: () => onToggleFavorite(st.route.routeId),
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: Icon(
-                isFavorite(st.route.routeId)
-                    ? Icons.star_rounded
-                    : Icons.star_border_rounded,
-                size: 18,
-                color: isFavorite(st.route.routeId)
-                    ? const Color(0xFFF59E0B)
-                    : AppTheme.textMuted,
               ),
-            ),
-          ),
-          const SizedBox(width: 2),
-          InkWell(
-            onTap: () => onRemoveRoute(st.route.routeId),
-            child: const Padding(
-              padding: EdgeInsets.all(2),
-              child: Icon(Icons.close, size: 16, color: AppTheme.textMuted),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _dirPill(TrackedRouteState st, RouteDirectionFilter value, String label) {
-    final active = st.filter == value;
-    return GestureDetector(
-      onTap: () => onFilterChanged(st.route.routeId, value),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? st.color : AppTheme.bgDark,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: active ? AppTheme.bgDark : const Color(0xFFCBD5E1),
+              const SizedBox(width: 6),
+              // Tap direction pill -> quick cycle ⇄ -> → -> ←
+              GestureDetector(
+                onTap: () => onCycleFilter(st.route.routeId),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: isFiltered ? st.color : AppTheme.bgDark,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '$dirSymbol $visibleCount',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: isFiltered
+                          ? AppTheme.bgDark
+                          : const Color(0xFFCBD5E1),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => onRemoveRoute(st.route.routeId),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 15,
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

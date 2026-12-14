@@ -2,13 +2,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:ub_bus_flutter/app/app_theme.dart';
 import 'package:ub_bus_flutter/core/utils/geo_utils.dart';
 import 'package:ub_bus_flutter/data/datasources/csv_transit_datasource.dart';
 import 'package:ub_bus_flutter/data/datasources/ub_tcp_client.dart';
 import 'package:ub_bus_flutter/data/protocol/ub_packet.dart';
 import 'package:ub_bus_flutter/data/protocol/ub_payload_decoder.dart';
+import 'package:ub_bus_flutter/features/tracker/state/tracked_route_state.dart';
+import 'package:ub_bus_flutter/features/tracker/widgets/active_route_chips.dart';
+import 'package:ub_bus_flutter/features/tracker/widgets/live_status_bar.dart';
+import 'package:ub_bus_flutter/features/tracker/widgets/top_search_bar.dart';
 
 void main() {
   test('CRC16/MODBUS standard check vector', () {
@@ -102,5 +108,126 @@ void main() {
     } finally {
       await client.dispose();
     }
+  });
+
+  test('Smart route search handles numbers, Cyrillic/Latin, diacritics, and intermediate stops', () {
+    final ds = CsvTransitDataSource();
+    ds.loadFromStrings(
+      stationsCsv: File('assets/data/ulaanbaatar.csv').readAsStringSync(),
+      lineStopsCsv: File('assets/data/line-stops.csv').readAsStringSync(),
+      linesCsv: File('assets/data/lines.csv').readAsStringSync(),
+    );
+
+    // 1. Searching "10" must put Ч:10, Х:10, Д:10 first and NOT match all 140 routes via routeId 11100xxx!
+    final r10 = ds.searchRoutes('10');
+    expect(r10.take(3).map((r) => r.name).toList(), ['Ч:10', 'Х:10', 'Д:10']);
+    expect(r10.length, lessThan(40));
+
+    // 1b. Searching "120" matches routes passing through "120 мянгат"
+    expect(ds.searchRoutes('120'), isNotEmpty);
+
+    // 2. Searching "2" must put Ч:2 first, then М:2 / Х:2 / Д:2 / ШҮ:2 / ЗҮ:2
+    final r2 = ds.searchRoutes('2');
+    expect(r2.first.name, 'Ч:2');
+
+    // 3. Searching without colon in Cyrillic or Latin works identically
+    expect(ds.searchRoutes('ч2').first.name, 'Ч:2');
+    expect(ds.searchRoutes('ch2').first.name, 'Ч:2');
+    expect(ds.searchRoutes('ч:16а').first.name, 'Ч:16А');
+    expect(ds.searchRoutes('ch16a').first.name, 'Ч:16А');
+
+    // 4. Diacritics / umlaut routes (ШҮ:1 / ShÜ:1, ЗҮ:2 / ZÜ:2, Х:7 / Kh:7)
+    expect(ds.searchRoutes('шу1').first.name, 'ШҮ:1');
+    expect(ds.searchRoutes('shu1').first.name, 'ШҮ:1');
+    expect(ds.searchRoutes('зу2').first.name, 'ЗҮ:2');
+    expect(ds.searchRoutes('zu2').first.name, 'ЗҮ:2');
+    expect(ds.searchRoutes('h7').first.name, 'Х:7');
+    expect(ds.searchRoutes('kh7').first.name, 'Х:7');
+
+    // 5. Intermediate stops (e.g. МУБИС / mubis, Зайсан / zaisan) return serving routes
+    expect(ds.searchRoutes('мубис'), isNotEmpty);
+    expect(ds.searchRoutes('mubis'), isNotEmpty);
+    expect(ds.searchRoutes('зайсан'), isNotEmpty);
+    expect(ds.searchRoutes('zaisan'), isNotEmpty);
+  });
+
+  testWidgets('HUD widgets render cleanly without overflow on narrow 320px screen with 10 routes',
+      (tester) async {
+    final ds = CsvTransitDataSource();
+    ds.loadFromStrings(
+      stationsCsv: File('assets/data/ulaanbaatar.csv').readAsStringSync(),
+      lineStopsCsv: File('assets/data/line-stops.csv').readAsStringSync(),
+      linesCsv: File('assets/data/lines.csv').readAsStringSync(),
+    );
+
+    final tenRoutes = ds.searchRoutes('').take(10).toList();
+    final trackedStates = [
+      for (var i = 0; i < tenRoutes.length; i++)
+        TrackedRouteState(
+          route: tenRoutes[i],
+          color: AppTheme.routePalette[i % AppTheme.routePalette.length],
+          stations: ds.getRouteStations(tenRoutes[i].routeId),
+          directions: ds.getRouteDirections(tenRoutes[i].routeId),
+        ),
+    ];
+
+    final countdown = ValueNotifier<int>(2);
+    addTearDown(countdown.dispose);
+
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.dark(),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 640),
+            textScaler: TextScaler.linear(1.2),
+          ),
+          child: Scaffold(
+            body: Column(
+              children: [
+                TopSearchBar(
+                  loading: false,
+                  totalRoutes: 140,
+                  favoriteCount: 18,
+                  onSearchTap: () {},
+                  onSavedTap: () {},
+                  onNearbyTap: () {},
+                ),
+                ActiveRouteChips(
+                  routes: trackedStates,
+                  focusedRouteId: trackedStates.first.route.routeId,
+                  onFocusRoute: (_) {},
+                  onCycleFilter: (_) {},
+                  onRemoveRoute: (_) {},
+                  onOpenManager: () {},
+                ),
+                const Spacer(),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: LiveStatusBar(
+                    activeRouteCount: 10,
+                    totalVisibleBuses: 94,
+                    lastUpdatedText: '07:35:22',
+                    refreshInFlight: false,
+                    countdownListenable: countdown,
+                    hasError: false,
+                    onLocateTap: () {},
+                    onRefreshTap: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('10'), findsOneWidget);
   });
 }

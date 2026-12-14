@@ -21,43 +21,48 @@ class DirectionalBusMarker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CustomPaint(
-              size: const Size(34, 34),
-              painter: _BusIconCanvasPainter(
-                color: color,
-                headingRadians: headingDegrees != null
-                    ? headingDegrees! * math.pi / 180.0
-                    : null,
+      child: MediaQuery.withClampedTextScaling(
+        minScaleFactor: 0.85,
+        maxScaleFactor: 1.0,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CustomPaint(
+                size: const Size(34, 34),
+                painter: _BusIconCanvasPainter(
+                  color: color,
+                  headingRadians: headingDegrees != null
+                      ? headingDegrees! * math.pi / 180.0
+                      : null,
+                ),
               ),
-            ),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xEE0F172A),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: color, width: 1.1),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xEE0F172A),
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: color, width: 1.1),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.15,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

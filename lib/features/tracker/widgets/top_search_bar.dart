@@ -53,6 +53,8 @@ class TopSearchBar extends StatelessWidget {
                         loading
                             ? 'Чиглэлүүд ачаалж байна...'
                             : 'Чиглэл нэмэх ($totalRoutes)...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Color(0xFFCBD5E1),
                           fontSize: 13.5,

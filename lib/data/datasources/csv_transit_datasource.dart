@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'package:flutter/services.dart' show rootBundle;
 
 import '../../core/utils/geo_utils.dart';
+import '../../core/utils/search_utils.dart';
 import '../../domain/entities/bus_route.dart';
 import '../../domain/entities/bus_stop.dart';
 
@@ -86,9 +87,37 @@ class CsvTransitDataSource {
   }
 
   List<BusRoute> searchRoutes(String query) {
-    final q = query.trim().toLowerCase();
-    if (q.isEmpty) return _sortedRoutes;
-    return _sortedRoutes.where((r) => r.searchIndex.contains(q)).toList();
+    final raw = query.trim();
+    if (raw.isEmpty) return _sortedRoutes;
+
+    final normalized = SearchUtils.normalizeText(raw);
+    final compact = normalized.replaceAll(' ', '');
+    if (compact.isEmpty) return _sortedRoutes;
+
+    final tokens = normalized
+        .split(' ')
+        .where((t) => t.isNotEmpty)
+        .toList(growable: false);
+
+    final scored = <(int score, int naturalIdx, BusRoute route)>[];
+    for (var i = 0; i < _sortedRoutes.length; i++) {
+      final route = _sortedRoutes[i];
+      final score = route.matchScore(
+        rawQuery: raw,
+        normalizedQuery: normalized,
+        compactQuery: compact,
+        tokens: tokens,
+      );
+      if (score != null) {
+        scored.add((score, i, route));
+      }
+    }
+
+    scored.sort((a, b) {
+      final cmp = a.$1.compareTo(b.$1);
+      return cmp != 0 ? cmp : a.$2.compareTo(b.$2);
+    });
+    return scored.map((e) => e.$3).toList(growable: false);
   }
 
   List<BusStop> getRouteStations(int routeId) {
@@ -208,6 +237,11 @@ class CsvTransitDataSource {
         if (st != null) ordered.add(st.withSequence(seq));
       }
       final dirs = GeoUtils.computeRouteDirections(ordered);
+      final uniqueStopNames = <String>{};
+      for (final st in ordered) {
+        if (st.name.isNotEmpty) uniqueStopNames.add(st.name);
+        if (st.nameEn.isNotEmpty) uniqueStopNames.add(st.nameEn);
+      }
       routes[code] = BusRoute(
         routeId: code,
         name: row[1].trim(),
@@ -215,11 +249,18 @@ class CsvTransitDataSource {
         stopCount: ordered.length,
         startStation: dirs.outbound.from,
         endStation: dirs.outbound.to,
+        stopsText: uniqueStopNames.join(' '),
       );
     }
 
     final sorted = routes.values.toList()
-      ..sort((a, b) => a.routeId.compareTo(b.routeId));
+      ..sort((a, b) {
+        final p = a.prefixRank.compareTo(b.prefixRank);
+        if (p != 0) return p;
+        final n = a.numericOrder.compareTo(b.numericOrder);
+        if (n != 0) return n;
+        return a.codeCompact.compareTo(b.codeCompact);
+      });
 
     return _ParsedTransitCatalog(
       routes: routes,

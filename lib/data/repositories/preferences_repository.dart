@@ -34,7 +34,7 @@ class PreferencesRepository {
       if (raw == null || raw.isEmpty) return const [];
       final list = jsonDecode(raw) as List;
       final out = <SavedRouteEntry>[];
-      for (final item in list.take(TransitConstants.maxActiveRoutes)) {
+      for (final item in list) {
         final m = item as Map<String, dynamic>;
         final rid = (m['route_id'] as num?)?.toInt();
         if (rid == null) continue;

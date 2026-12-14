@@ -10,7 +10,6 @@ abstract final class TransitConstants {
   static const Duration scheduleCacheTtl = Duration(minutes: 10);
   static const Duration busAnimationDuration = Duration(milliseconds: 900);
 
-  static const int maxActiveRoutes = 6;
   static const double defaultNearbyRadiusMeters = 600.0;
 
   static const LatLng ulaanbaatarCenter = LatLng(47.9184, 106.9177);

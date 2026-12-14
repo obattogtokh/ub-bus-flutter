@@ -145,7 +145,23 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
     }
 
     // 2. Route road polylines + stop dots (single GPU Canvas pass!)
-    for (final st in ctrl.activeRoutes.values) {
+    // Draw focused route LAST so it renders cleanly on top when many routes overlap.
+    final activeList = ctrl.activeRoutes.values.toList();
+    final focusedId = ctrl.focusedRouteId;
+    final manyRoutes = activeList.length >= 4;
+    if (focusedId != null && activeList.length > 1) {
+      activeList.sort((a, b) {
+        if (a.route.routeId == focusedId) return 1;
+        if (b.route.routeId == focusedId) return -1;
+        return 0;
+      });
+    }
+
+    // Deduplicate overlapping stop circles at identical coordinates (latest/focused wins)
+    final dedupStops = <int, CircleMarker>{};
+
+    for (final st in activeList) {
+      final isFocused = focusedId == null || st.route.routeId == focusedId;
       final tSeq = st.directions.turnaroundSeq;
       final outFallback =
           st.stations.where((s) => s.sequence <= tSeq).map((s) => s.latLng).toList();
@@ -160,18 +176,29 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
       void addRoadLine(List<LatLng> pts, {required bool isReturn}) {
         if (pts.length < 2) return;
         final isBothAndReturn = isReturn && st.filter == RouteDirectionFilter.all;
+        final slim = manyRoutes && !isFocused;
+        final casingWidth = slim
+            ? (isBothAndReturn ? 4.2 : 4.8)
+            : (isBothAndReturn ? 5.6 : 6.8);
+        final lineWidth = slim
+            ? (isBothAndReturn ? 2.4 : 2.9)
+            : (isBothAndReturn ? 3.4 : 4.3);
+        final alpha = slim
+            ? (isBothAndReturn ? 0.55 : 0.72)
+            : (isBothAndReturn ? 0.75 : 0.96);
+
         lines.add(
           Polyline(
             points: pts,
-            color: const Color(0x770F172A),
-            strokeWidth: isBothAndReturn ? 6.0 : 7.0,
+            color: slim ? const Color(0x440F172A) : const Color(0x770F172A),
+            strokeWidth: casingWidth,
           ),
         );
         lines.add(
           Polyline(
             points: pts,
-            color: st.color.withValues(alpha: isBothAndReturn ? 0.72 : 0.95),
-            strokeWidth: isBothAndReturn ? 3.5 : 4.2,
+            color: st.color.withValues(alpha: alpha),
+            strokeWidth: lineWidth,
             pattern: isBothAndReturn
                 ? const StrokePattern.dotted(spacingFactor: 1.8)
                 : const StrokePattern.solid(),
@@ -188,23 +215,28 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
         addRoadLine(retPts, isReturn: true);
       }
 
+      final dotRadius = (manyRoutes && !isFocused) ? 3.5 : 4.8;
+      final dotStroke = (manyRoutes && !isFocused) ? 1.5 : 2.0;
       for (final stop in st.stations) {
         final isReturn = stop.sequence > tSeq;
         if (st.filter == RouteDirectionFilter.outbound && isReturn) continue;
         if (st.filter == RouteDirectionFilter.returnDir && stop.sequence < tSeq) {
           continue;
         }
-        circles.add(
-          CircleMarker(
-            point: stop.latLng,
-            radius: 5.0,
-            color: isReturn ? AppTheme.bgDark : st.color,
-            borderColor: isReturn ? st.color : AppTheme.bgDark,
-            borderStrokeWidth: 2.0,
-          ),
+        // Spatial bucket (~11m resolution) prevents stacking 10 dots on shared stops
+        final latKey = (stop.latitude * 10000).round();
+        final lonKey = (stop.longitude * 10000).round();
+        final coordKey = latKey * 10000000 + lonKey;
+        dedupStops[coordKey] = CircleMarker(
+          point: stop.latLng,
+          radius: dotRadius,
+          color: isReturn ? AppTheme.bgDark : st.color,
+          borderColor: isReturn ? st.color : AppTheme.bgDark,
+          borderStrokeWidth: dotStroke,
         );
       }
     }
+    circles.addAll(dedupStops.values);
 
     // 3. Nearby stop highlights
     for (final nb in ctrl.nearbyStops) {
@@ -272,6 +304,9 @@ class _AnimatedBusesLayer extends StatelessWidget {
         final entries = controller.animatedBuses.values;
         if (entries.isEmpty) return const SizedBox.shrink();
 
+        // Compact labels when many buses are simultaneously visible on map
+        final compactLabels = entries.length >= 25;
+        final markerWidth = compactLabels ? 64.0 : 104.0;
         final t = Curves.easeInOut.transform(busAnimation.value);
         final markers = <Marker>[
           for (final anim in entries)
@@ -280,12 +315,14 @@ class _AnimatedBusesLayer extends StatelessWidget {
                 anim.from.latitude + (anim.to.latitude - anim.from.latitude) * t,
                 anim.from.longitude + (anim.to.longitude - anim.from.longitude) * t,
               ),
-              width: 96,
-              height: 54,
+              width: markerWidth,
+              height: 58,
               alignment: Alignment.center,
               child: DirectionalBusMarker(
                 color: anim.color,
-                label: '${anim.routeName} · ${anim.bus.id}',
+                label: compactLabels
+                    ? anim.routeName
+                    : '${anim.routeName} · ${anim.bus.id}',
                 headingDegrees: anim.bus.heading != null
                     ? anim.fromHeading + (anim.toHeading - anim.fromHeading) * t
                     : null,

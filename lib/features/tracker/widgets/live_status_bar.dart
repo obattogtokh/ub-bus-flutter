@@ -4,90 +4,107 @@ import 'package:flutter/material.dart';
 import '../../../app/app_theme.dart';
 
 class LiveStatusBar extends StatelessWidget {
-  final bool hasActiveRoutes;
+  final int activeRouteCount;
   final int totalVisibleBuses;
   final String lastUpdatedText;
   final bool refreshInFlight;
   final ValueListenable<int> countdownListenable;
   final bool hasError;
+  final VoidCallback? onStatusTap;
   final VoidCallback onLocateTap;
   final VoidCallback onRefreshTap;
 
   const LiveStatusBar({
     super.key,
-    required this.hasActiveRoutes,
+    required this.activeRouteCount,
     required this.totalVisibleBuses,
     required this.lastUpdatedText,
     required this.refreshInFlight,
     required this.countdownListenable,
     required this.hasError,
+    this.onStatusTap,
     required this.onLocateTap,
     required this.onRefreshTap,
   });
+
+  bool get _hasActiveRoutes => activeRouteCount > 0;
 
   @override
   Widget build(BuildContext context) {
     final dotColor = hasError
         ? AppTheme.danger
-        : hasActiveRoutes
+        : _hasActiveRoutes
             ? AppTheme.success
             : AppTheme.textMuted;
+
+    final statusText = !_hasActiveRoutes
+        ? 'Чиглэл сонгоно уу'
+        : activeRouteCount > 1
+            ? '$activeRouteCount чиглэл · $totalVisibleBuses автобус · $lastUpdatedText'
+            : '$totalVisibleBuses автобус · $lastUpdatedText';
 
     return Row(
       children: [
         Expanded(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: const Color(0xF20F172A),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppTheme.border),
-              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 8)],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    hasActiveRoutes
-                        ? '$totalVisibleBuses автобус · $lastUpdatedText'
-                        : 'Чиглэл сонгоно уу',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          child: GestureDetector(
+            onTap: _hasActiveRoutes ? onStatusTap : null,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xF20F172A),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppTheme.border),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x66000000), blurRadius: 8),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration:
+                        BoxDecoration(color: dotColor, shape: BoxShape.circle),
                   ),
-                ),
-                if (hasActiveRoutes) ...[
                   const SizedBox(width: 8),
-                  refreshInFlight
-                      ? const Text(
-                          '•••',
-                          style: TextStyle(
-                            color: AppTheme.accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            fontFamily: 'monospace',
-                          ),
-                        )
-                      : ValueListenableBuilder<int>(
-                          valueListenable: countdownListenable,
-                          builder: (_, sec, _) => Text(
-                            '${sec}s',
-                            style: const TextStyle(
+                  Expanded(
+                    child: Text(
+                      statusText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (_hasActiveRoutes) ...[
+                    const SizedBox(width: 8),
+                    refreshInFlight
+                        ? const Text(
+                            '•••',
+                            style: TextStyle(
                               color: AppTheme.accent,
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                               fontFamily: 'monospace',
                             ),
+                          )
+                        : ValueListenableBuilder<int>(
+                            valueListenable: countdownListenable,
+                            builder: (_, sec, _) => Text(
+                              '${sec}s',
+                              style: const TextStyle(
+                                color: AppTheme.accent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'monospace',
+                              ),
+                            ),
                           ),
-                        ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -104,7 +121,7 @@ class LiveStatusBar extends StatelessWidget {
           heroTag: 'refresh',
           backgroundColor: AppTheme.accentDark,
           foregroundColor: Colors.white,
-          onPressed: (!hasActiveRoutes || refreshInFlight) ? null : onRefreshTap,
+          onPressed: (!_hasActiveRoutes || refreshInFlight) ? null : onRefreshTap,
           child: refreshInFlight
               ? const SizedBox(
                   width: 16,
