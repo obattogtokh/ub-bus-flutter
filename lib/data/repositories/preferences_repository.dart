@@ -72,4 +72,41 @@ class PreferencesRepository {
       return const [];
     }
   }
+
+  Future<bool> loadTrafficEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(TransitConstants.trafficEnabledPrefKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveTrafficEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(TransitConstants.trafficEnabledPrefKey, enabled);
+    } catch (_) {}
+  }
+
+  Future<String> loadTomTomApiKey() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getString(TransitConstants.tomtomApiKeyPrefKey) ?? '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveTomTomApiKey(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cleaned = key.trim();
+      if (cleaned.isEmpty) {
+        await prefs.remove(TransitConstants.tomtomApiKeyPrefKey);
+      } else {
+        await prefs.setString(TransitConstants.tomtomApiKeyPrefKey, cleaned);
+      }
+    } catch (_) {}
+  }
 }

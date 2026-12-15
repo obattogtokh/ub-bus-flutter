@@ -39,7 +39,11 @@ class TrackerController extends ChangeNotifier {
   /// Fires ONLY when live bus positions/counts change.
   final LayerSignal busLayerSignal = LayerSignal();
 
+  /// Fires ONLY when traffic overlay toggles, key changes, or 2-min epoch ticks.
+  final LayerSignal trafficLayerSignal = LayerSignal();
+
   Timer? _ticker;
+  Timer? _trafficRefreshTimer;
   bool _disposed = false;
   bool _appPaused = false;
 
@@ -48,6 +52,10 @@ class TrackerController extends ChangeNotifier {
   DateTime? _lastUpdated;
   String? _errorMessage;
   int? _focusedRouteId;
+
+  bool _trafficEnabled = false;
+  String _tomTomApiKey = TransitConstants.defaultTomTomApiKey;
+  int _trafficEpoch = 0;
 
   LatLng? _nearbyCenter;
   double _nearbyRadiusMeters = TransitConstants.defaultNearbyRadiusMeters;
@@ -74,6 +82,14 @@ class TrackerController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   int? get focusedRouteId => _focusedRouteId;
   int get catalogRouteCount => _transitRepo.routeCount;
+
+  bool get trafficEnabled => _trafficEnabled && hasTrafficApiKey;
+  bool get hasTrafficApiKey => _tomTomApiKey.isNotEmpty;
+  String get tomTomApiKey => _tomTomApiKey;
+  int get trafficEpoch => _trafficEpoch;
+  String? get trafficTileUrl => trafficEnabled
+      ? TransitConstants.tomTomTrafficTileUrl(_tomTomApiKey, _trafficEpoch)
+      : null;
 
   UnmodifiableMapView<int, TrackedRouteState> get activeRoutes =>
       UnmodifiableMapView(_activeRoutes);
@@ -121,12 +137,19 @@ class TrackerController extends ChangeNotifier {
     if (_disposed) return;
 
     final savedFavs = await _prefsRepo.loadFavoriteRouteIds();
+    final savedKey = await _prefsRepo.loadTomTomApiKey();
+    final savedTraffic = await _prefsRepo.loadTrafficEnabled();
     if (_disposed) return;
     _favoriteRouteIds
       ..clear()
       ..addAll(savedFavs);
+    if (savedKey.isNotEmpty) {
+      _tomTomApiKey = savedKey;
+    }
+    _trafficEnabled = savedTraffic && _tomTomApiKey.isNotEmpty;
 
     _loadingCatalog = false;
+    _notifyTrafficLayer();
     _notifyHud();
 
     await _restoreSavedRoutes();
@@ -141,6 +164,15 @@ class TrackerController extends ChangeNotifier {
         refreshAllActiveRoutes();
       }
     });
+
+    _trafficRefreshTimer = Timer.periodic(
+      TransitConstants.trafficRefreshInterval,
+      (_) {
+        if (_disposed || _appPaused || !trafficEnabled) return;
+        _trafficEpoch++;
+        _notifyTrafficLayer();
+      },
+    );
   }
 
   /// Pause TCP polling when the app moves to background; resume & refresh on foreground.
@@ -157,9 +189,11 @@ class TrackerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _ticker?.cancel();
+    _trafficRefreshTimer?.cancel();
     countdownNotifier.dispose();
     mapStaticLayerSignal.dispose();
     busLayerSignal.dispose();
+    trafficLayerSignal.dispose();
     _transitRepo.dispose();
     super.dispose();
   }
@@ -174,6 +208,36 @@ class TrackerController extends ChangeNotifier {
 
   void _notifyBusLayer() {
     if (!_disposed) busLayerSignal.emit();
+  }
+
+  void _notifyTrafficLayer() {
+    if (!_disposed) trafficLayerSignal.emit();
+  }
+
+  // ---- Traffic Overlay ----
+
+  /// Toggles traffic overlay; returns `false` if no TomTom API key is set yet.
+  Future<bool> toggleTraffic() async {
+    if (!hasTrafficApiKey) return false;
+    _trafficEnabled = !_trafficEnabled;
+    if (_trafficEnabled) _trafficEpoch++;
+    _notifyTrafficLayer();
+    _notifyHud();
+    await _prefsRepo.saveTrafficEnabled(_trafficEnabled);
+    return true;
+  }
+
+  Future<void> setTomTomApiKey(String key, {bool enableTraffic = true}) async {
+    final cleaned = key.trim();
+    _tomTomApiKey = cleaned.isNotEmpty
+        ? cleaned
+        : TransitConstants.defaultTomTomApiKey;
+    _trafficEnabled = enableTraffic && hasTrafficApiKey;
+    if (_trafficEnabled) _trafficEpoch++;
+    _notifyTrafficLayer();
+    _notifyHud();
+    await _prefsRepo.saveTomTomApiKey(cleaned);
+    await _prefsRepo.saveTrafficEnabled(_trafficEnabled);
   }
 
   // ---- Favorites ----

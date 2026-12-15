@@ -68,6 +68,9 @@ class TrackerMapView extends StatelessWidget {
                 EvictErrorTileStrategy.notVisibleRespectMargin,
           ),
 
+          // Isolated optional TomTom traffic flow raster overlay (0 cost when OFF)
+          _TrafficOverlayLayer(controller: controller),
+
           // Isolated static layers: cached polylines + single-pass Canvas stops!
           _StaticTransitLayers(controller: controller),
 
@@ -79,6 +82,39 @@ class TrackerMapView extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Isolated TomTom traffic flow tile overlay.
+/// Renders nothing (0 CPU, 0 RAM, 0 network) when disabled.
+class _TrafficOverlayLayer extends StatelessWidget {
+  final TrackerController controller;
+  const _TrafficOverlayLayer({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller.trafficLayerSignal,
+      builder: (_, _) {
+        final url = controller.trafficTileUrl;
+        if (url == null) return const SizedBox.shrink();
+        return IgnorePointer(
+          child: Opacity(
+            opacity: 0.72,
+            child: TileLayer(
+              key: ValueKey(url),
+              urlTemplate: url,
+              userAgentPackageName: TransitConstants.userAgentPackage,
+              keepBuffer: 1,
+              panBuffer: 0,
+              maxNativeZoom: 20,
+              evictErrorTileStrategy:
+                  EvictErrorTileStrategy.notVisibleRespectMargin,
+            ),
+          ),
+        );
+      },
     );
   }
 }

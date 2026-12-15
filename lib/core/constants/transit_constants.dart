@@ -23,4 +23,19 @@ abstract final class TransitConstants {
 
   static const String savedRoutesPrefKey = 'ub_bus_saved_routes_v1';
   static const String favoriteRoutesPrefKey = 'ub_bus_favorite_routes_v1';
+  static const String trafficEnabledPrefKey = 'ub_bus_traffic_enabled_v1';
+  static const String tomtomApiKeyPrefKey = 'ub_bus_tomtom_api_key_v1';
+
+  /// Optional compile-time TomTom key (`--dart-define=TOMTOM_API_KEY=...`).
+  static const String defaultTomTomApiKey = String.fromEnvironment(
+    'TOMTOM_API_KEY',
+    defaultValue: '',
+  );
+
+  static const Duration trafficRefreshInterval = Duration(minutes: 2);
+
+  /// TomTom Traffic Flow Raster Tile API (`relative0` transparent overlay).
+  static String tomTomTrafficTileUrl(String apiKey, int epoch) =>
+      'https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png'
+      '?key=${Uri.encodeQueryComponent(apiKey)}&tileSize=256&v=$epoch';
 }

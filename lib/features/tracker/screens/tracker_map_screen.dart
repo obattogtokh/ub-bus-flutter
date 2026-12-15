@@ -15,6 +15,7 @@ import '../widgets/route_search_sheet.dart';
 import '../widgets/saved_routes_sheet.dart';
 import '../widgets/top_search_bar.dart';
 import '../widgets/tracker_map_view.dart';
+import '../widgets/traffic_settings_sheet.dart';
 
 /// Main tracker screen with strict rebuild isolation & app lifecycle management.
 /// - Map stays mounted and NEVER rebuilds when HUD or countdown updates.
@@ -162,6 +163,22 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     );
   }
 
+  Future<void> _handleTrafficTap() async {
+    final ok = await _ctrl.toggleTraffic();
+    if (!ok && mounted) {
+      _openTrafficSettings();
+    }
+  }
+
+  void _openTrafficSettings() {
+    showTrafficSettingsSheet(
+      context: context,
+      currentKey: _ctrl.tomTomApiKey,
+      isTrafficEnabled: _ctrl.trafficEnabled,
+      onSaveKey: _ctrl.setTomTomApiKey,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -215,6 +232,23 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
             ),
           ),
 
+          // Floating Traffic Toggle Button (right above GPS/Refresh FABs)
+          Positioned(
+            right: 12,
+            bottom: 72,
+            child: SafeArea(
+              top: false,
+              child: ListenableBuilder(
+                listenable: _ctrl,
+                builder: (_, _) => _TrafficToggleButton(
+                  enabled: _ctrl.trafficEnabled,
+                  onTap: _handleTrafficTap,
+                  onLongPress: _openTrafficSettings,
+                ),
+              ),
+            ),
+          ),
+
           // Bottom Live Status Bar: countdown ticks inside its own ValueListenableBuilder!
           Positioned(
             left: 12,
@@ -240,6 +274,73 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _TrafficToggleButton extends StatelessWidget {
+  final bool enabled;
+  final VoidCallback onTap;
+  final VoidCallback onLongPress;
+
+  const _TrafficToggleButton({
+    required this.enabled,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: enabled
+          ? 'Түгжрэл унтраах (удаан дарвал тохиргоо)'
+          : 'Замын түгжрэл харах',
+      child: Material(
+        color: enabled ? const Color(0xF51E293B) : const Color(0xE81E293B),
+        borderRadius: BorderRadius.circular(13),
+        elevation: 4,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(13),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          child: Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: enabled ? const Color(0xFFF59E0B) : const Color(0xFF334155),
+                width: enabled ? 1.8 : 1.0,
+              ),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  Icons.traffic_rounded,
+                  size: 21,
+                  color: enabled
+                      ? const Color(0xFFF59E0B)
+                      : const Color(0xFF94A3B8),
+                ),
+                if (enabled)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF22C55E),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
