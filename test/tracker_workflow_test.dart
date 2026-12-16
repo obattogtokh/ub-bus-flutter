@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ub_bus_flutter/app/app_theme.dart';
 import 'package:ub_bus_flutter/data/datasources/csv_transit_datasource.dart';
 import 'package:ub_bus_flutter/data/repositories/preferences_repository.dart';
@@ -14,8 +13,11 @@ import 'package:ub_bus_flutter/features/tracker/state/tracker_controller.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/active_route_chips.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/active_routes_sheet.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/live_status_bar.dart';
+import 'package:ub_bus_flutter/features/tracker/widgets/route_search_sheet.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/saved_routes_sheet.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/template_strip.dart';
+
+import 'device_preferences.dart';
 
 class _LocalCatalog extends TransitRepository {
   _LocalCatalog(CsvTransitDataSource csv) : super(csv: csv);
@@ -32,6 +34,7 @@ class _LocalCatalog extends TransitRepository {
 }
 
 void main() {
+  late PreferencesRepository prefs;
   final catalog = CsvTransitDataSource()
     ..loadFromStrings(
       stationsCsv: File('assets/data/ulaanbaatar.csv').readAsStringSync(),
@@ -43,14 +46,90 @@ void main() {
   Future<TrackerController> create() async {
     final c = TrackerController(
       transitRepository: _LocalCatalog(catalog),
-      preferencesRepository: PreferencesRepository(),
+      preferencesRepository: prefs,
     );
     c.setAppPaused(true);
     await c.initialize();
     return c;
   }
 
-  setUp(() => SharedPreferences.setMockInitialValues({}));
+  setUp(() => prefs = devicePreferences());
+  testWidgets(
+    'recent searches survive restart and clear without removing routes',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final first = await create();
+      for (final item in catalog.routes.values.take(12)) {
+        await first.toggleSearchRoute(item);
+      }
+      first.clearAllRoutes();
+      await first.toggleSearchRoute(route);
+      await first.toggleSearchRoute(route);
+      first.dispose();
+      final c = await create();
+      expect(c.recentRoutes.length, 10);
+      expect(c.recentRoutes.first.routeId, route.routeId);
+      expect(c.recentRoutes.map((r) => r.routeId).toSet(), hasLength(10));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showRouteSearchSheet(
+                  context: context,
+                  changes: c,
+                  onSearch: c.searchCatalog,
+                  getRecent: () => c.recentRoutes,
+                  onClearRecent: c.clearRecentRoutes,
+                  isTracked: c.isRouteTracked,
+                  getActiveCount: () => c.activeRoutes.length,
+                  isFavorite: c.isFavorite,
+                  onToggleFavorite: c.toggleFavorite,
+                  onToggleRoute: c.toggleSearchRoute,
+                  onClearAll: c.clearAllRoutes,
+                  onViewOnMap: c.fitAllActiveRoutes,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(FilterChip).first);
+      await tester.pumpAndSettle();
+      expect(c.isRouteTracked(route.routeId), isTrue);
+      await tester.tap(find.byTooltip('Хайлтын түүх цэвэрлэх'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FilterChip), findsNothing);
+      expect(await prefs.loadRecentRoutes(), isEmpty);
+      expect(c.isRouteTracked(route.routeId), isTrue);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 275);
+      await tester.enterText(find.byType(TextField), route.name);
+      await tester.pumpAndSettle();
+      final direction = find
+          .text('${route.startStation} ↔ ${route.endStation}')
+          .first;
+      expect(find.text(route.name), findsWidgets);
+      expect(find.text('${route.stopCount} буудал'), findsWidgets);
+      expect(tester.getSize(direction).width, greaterThan(200));
+      expect(tester.getBottomLeft(direction).dy, lessThan(640 - 275));
+      await tester.tap(find.byTooltip('Чиглэл хадгалах').first);
+      await tester.pumpAndSettle();
+      expect(c.isFavorite(route.routeId), isTrue);
+      expect(c.isRouteTracked(route.routeId), isTrue);
+      await tester.tap(direction);
+      await tester.pumpAndSettle();
+      expect(c.isRouteTracked(route.routeId), isFalse);
+      tester.view.resetViewInsets();
+      await tester.pumpWidget(const SizedBox());
+      c.dispose();
+    },
+  );
+
   test(
     'switching saved journeys after restart restores routes and exact directions',
     () async {
@@ -82,7 +161,7 @@ void main() {
         RouteDirectionFilter.outbound,
       );
       await restored.deleteTemplate('Гэр');
-      expect((await PreferencesRepository().loadTemplates()).keys, ['Ажил']);
+      expect((await prefs.loadTemplates()).keys, ['Ажил']);
     },
   );
 

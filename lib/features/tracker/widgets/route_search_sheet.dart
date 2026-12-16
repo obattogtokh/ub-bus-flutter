@@ -6,6 +6,8 @@ import '../../../domain/entities/bus_route.dart';
 Future<void> showRouteSearchSheet({
   required BuildContext context,
   required Listenable changes,
+  required List<BusRoute> Function() getRecent,
+  required VoidCallback onClearRecent,
   required List<BusRoute> Function(String query) onSearch,
   required bool Function(int routeId) isTracked,
   required int Function() getActiveCount,
@@ -24,6 +26,8 @@ Future<void> showRouteSearchSheet({
     ),
     builder: (ctx) => _RouteSearchSheetBody(
       changes: changes,
+      getRecent: getRecent,
+      onClearRecent: onClearRecent,
       onSearch: onSearch,
       isTracked: isTracked,
       getActiveCount: getActiveCount,
@@ -38,6 +42,8 @@ Future<void> showRouteSearchSheet({
 
 class _RouteSearchSheetBody extends StatefulWidget {
   final Listenable changes;
+  final List<BusRoute> Function() getRecent;
+  final VoidCallback onClearRecent;
   final List<BusRoute> Function(String query) onSearch;
   final bool Function(int routeId) isTracked;
   final int Function() getActiveCount;
@@ -49,6 +55,8 @@ class _RouteSearchSheetBody extends StatefulWidget {
 
   const _RouteSearchSheetBody({
     required this.changes,
+    required this.getRecent,
+    required this.onClearRecent,
     required this.onSearch,
     required this.isTracked,
     required this.getActiveCount,
@@ -88,265 +96,325 @@ class _RouteSearchSheetBodyState extends State<_RouteSearchSheetBody> {
         builder: (_, scrollCtrl) => ListenableBuilder(
           listenable: widget.changes,
           builder: (context, _) {
+            final recent = _query.trim().isEmpty
+                ? widget.getRecent()
+                : const <BusRoute>[];
             final activeCount = widget.getActiveCount();
             return SafeArea(
-          top: false,
-          child: Column(
-            children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                child: TextField(
-                  controller: _textController,
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(
-                    hintText: 'Чиглэл, дугаар эсвэл буудал хайх...',
-                    hintStyle: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 13.5,
-                    ),
-                    prefixIcon: const Icon(Icons.search, size: 20),
-                    suffixIcon: _query.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            onPressed: () {
-                              _textController.clear();
-                              setState(() => _query = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppTheme.bgDark,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
+              top: false,
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: TextField(
+                      controller: _textController,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (v) => setState(() => _query = v),
+                      decoration: InputDecoration(
+                        hintText: 'Чиглэл, дугаар эсвэл буудал хайх...',
+                        hintStyle: const TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 13.5,
+                        ),
+                        prefixIcon: const Icon(Icons.search, size: 20),
+                        suffixIcon: _query.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () {
+                                  _textController.clear();
+                                  setState(() => _query = '');
+                                },
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: AppTheme.bgDark,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (recent.isNotEmpty)
+                    SizedBox(
+                      height: 44,
+                      child: Row(
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(left: 16, right: 8),
+                            child: Text(
+                              'Сүүлд',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textMuted,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: recent.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 6),
+                              itemBuilder: (_, i) {
+                                final route = recent[i];
+                                return FilterChip(
+                                  label: Text(
+                                    route.name,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  selected: widget.isTracked(route.routeId),
+                                  onSelected: (_) =>
+                                      widget.onToggleRoute(route),
+                                );
+                              },
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Хайлтын түүх цэвэрлэх',
+                            onPressed: widget.onClearRecent,
+                            icon: const Icon(Icons.clear_all, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _query.trim().isEmpty
+                                ? 'Бүх чиглэл (${results.length}) · Олныг зэрэг сонгож болно'
+                                : 'Олдсон чиглэл: ${results.length}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppTheme.textMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: AppTheme.border),
+                  Expanded(
+                    child: results.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.search_off_rounded,
+                                    size: 40,
+                                    color: AppTheme.textMuted,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    '“${_query.trim()}” хайлтаар чиглэл олдсонгүй',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      color: AppTheme.textMuted,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: scrollCtrl,
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                            itemCount: results.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 8),
+                            itemBuilder: (_, i) {
+                              final route = results[i];
+                              return _SearchRouteCard(
+                                route: route,
+                                selected: widget.isTracked(route.routeId),
+                                favorite: widget.isFavorite(route.routeId),
+                                onToggle: () => widget.onToggleRoute(route),
+                                onFavorite: () =>
+                                    widget.onToggleFavorite(route.routeId),
+                              );
+                            },
+                          ),
+                  ),
+                  if (activeCount > 0) ...[
+                    const Divider(height: 1, color: AppTheme.border),
+                    Container(
+                      color: AppTheme.bgDark,
+                      padding: const EdgeInsets.fromLTRB(14, 8, 12, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '$activeCount чиглэл сонгогдсон',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              widget.onClearAll();
+                              setState(() {});
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppTheme.textMuted,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text('Цэвэрлэх'),
+                          ),
+                          const SizedBox(width: 4),
+                          FilledButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              widget.onViewOnMap();
+                            },
+                            icon: const Icon(Icons.map_rounded, size: 16),
+                            label: const Text('Харах'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.accentDark,
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 8,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-                child: Row(
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchRouteCard extends StatelessWidget {
+  const _SearchRouteCard({
+    required this.route,
+    required this.selected,
+    required this.favorite,
+    required this.onToggle,
+    required this.onFavorite,
+  });
+
+  final BusRoute route;
+  final bool selected;
+  final bool favorite;
+  final VoidCallback onToggle;
+  final VoidCallback onFavorite;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = selected ? const Color(0xFF4ADE80) : AppTheme.accent;
+    return Material(
+      color: selected ? const Color(0xFF142F30) : AppTheme.bgDark,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: selected ? AppTheme.success : AppTheme.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Semantics(
+        selected: selected,
+        child: InkWell(
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 4, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
+                    Icon(
+                      selected
+                          ? Icons.check_circle_rounded
+                          : Icons.directions_bus_rounded,
+                      size: 20,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 7),
                     Expanded(
                       child: Text(
-                        _query.trim().isEmpty
-                            ? 'Бүх чиглэл (${results.length}) · Олныг зэрэг сонгож болно'
-                            : 'Олдсон чиглэл: ${results.length}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppTheme.textMuted,
-                          fontSize: 11.5,
+                        route.name,
+                        style: TextStyle(
+                          color: accent,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
                         ),
+                      ),
+                    ),
+                    Text(
+                      '${route.stopCount} буудал',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: favorite
+                          ? 'Хадгалснаас хасах'
+                          : 'Чиглэл хадгалах',
+                      onPressed: onFavorite,
+                      icon: Icon(
+                        favorite
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        color: favorite
+                            ? const Color(0xFFFBBF24)
+                            : AppTheme.textMuted,
                       ),
                     ),
                   ],
                 ),
-              ),
-              const Divider(height: 1, color: AppTheme.border),
-              Expanded(
-                child: results.isEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.search_off_rounded,
-                                size: 40,
-                                color: AppTheme.textMuted,
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                '“${_query.trim()}” хайлтаар чиглэл олдсонгүй',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: AppTheme.textMuted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        controller: scrollCtrl,
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        itemCount: results.length,
-                        separatorBuilder: (_, _) =>
-                            const Divider(height: 1, color: AppTheme.border),
-                        itemBuilder: (_, i) {
-                          final r = results[i];
-                          final added = widget.isTracked(r.routeId);
-                          final fav = widget.isFavorite(r.routeId);
-                          return ListTile(
-                            dense: true,
-                            contentPadding:
-                                const EdgeInsets.fromLTRB(14, 4, 8, 4),
-                            onTap: () {
-                              widget.onToggleRoute(r);
-                            },
-                            leading: Container(
-                              constraints: const BoxConstraints(minWidth: 54),
-                              height: 36,
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: added
-                                    ? const Color(0x3322C55E)
-                                    : const Color(0x1A38BDF8),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: added
-                                      ? AppTheme.success
-                                      : AppTheme.border,
-                                  width: added ? 1.4 : 1.0,
-                                ),
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  r.name,
-                                  maxLines: 1,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12.5,
-                                    color: added
-                                        ? const Color(0xFF4ADE80)
-                                        : AppTheme.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              '${r.startStation} ↔ ${r.endStation}',
-                              softWrap: true,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                            subtitle: Text(
-                              r.nameEn.isNotEmpty && r.nameEn != r.name
-                                  ? '${r.nameEn} · ${r.stopCount} буудал'
-                                  : '${r.stopCount} буудал',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: AppTheme.textMuted,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  added
-                                      ? Icons.check_circle_rounded
-                                      : Icons.add_circle_outline_rounded,
-                                  size: 22,
-                                  color: added
-                                      ? AppTheme.success
-                                      : AppTheme.textMuted,
-                                ),
-                                IconButton(
-                                  tooltip: fav
-                                      ? 'Хадгалснаас хасах'
-                                      : 'Чиглэл хадгалах',
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(
-                                    fav
-                                        ? Icons.star_rounded
-                                        : Icons.star_border_rounded,
-                                    size: 21,
-                                    color: fav
-                                        ? const Color(0xFFF59E0B)
-                                        : AppTheme.textMuted,
-                                  ),
-                                  onPressed: () async {
-                                    await widget.onToggleFavorite(r.routeId);
-                                    if (mounted) setState(() {});
-                                  },
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-              ),
-              if (activeCount > 0) ...[
-                const Divider(height: 1, color: AppTheme.border),
-                Container(
-                  color: AppTheme.bgDark,
-                  padding: const EdgeInsets.fromLTRB(14, 8, 12, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '$activeCount чиглэл сонгогдсон',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          widget.onClearAll();
-                          setState(() {});
-                        },
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppTheme.textMuted,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: const Text('Цэвэрлэх'),
-                      ),
-                      const SizedBox(width: 4),
-                      FilledButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          widget.onViewOnMap();
-                        },
-                        icon: const Icon(Icons.map_rounded, size: 16),
-                        label: const Text('Харах'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.accentDark,
-                          foregroundColor: Colors.white,
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                        ),
-                      ),
-                    ],
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    '${route.startStation} ↔ ${route.endStation}',
+                    softWrap: true,
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontSize: 14,
+                      height: 1.35,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
-            ],
+            ),
           ),
-        );
-          },
         ),
       ),
     );

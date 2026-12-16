@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ub_bus_flutter/core/utils/road_side.dart';
 import 'package:ub_bus_flutter/data/datasources/csv_transit_datasource.dart';
 import 'package:ub_bus_flutter/data/datasources/dock_traffic.dart';
@@ -21,6 +20,8 @@ import 'package:ub_bus_flutter/features/tracker/widgets/active_routes_sheet.dart
 import 'package:ub_bus_flutter/features/tracker/widgets/saved_routes_sheet.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/template_strip.dart';
 import 'package:ub_bus_flutter/features/tracker/widgets/traffic_settings_sheet.dart';
+
+import 'device_preferences.dart';
 
 const a = LatLng(47.9, 106.9);
 const b = LatLng(47.9, 106.91);
@@ -125,16 +126,17 @@ class _Repo extends TransitRepository {
 }
 
 void main() {
+  late PreferencesRepository prefs;
   late _Repo repo;
   late _Gps gps;
   late TrackerController ctrl;
   setUp(() {
-    SharedPreferences.setMockInitialValues({});
+    prefs = devicePreferences();
     repo = _Repo();
     gps = _Gps();
     ctrl = TrackerController(
       transitRepository: repo,
-      preferencesRepository: PreferencesRepository(),
+      preferencesRepository: prefs,
       gps: gps,
     );
   });
@@ -216,7 +218,7 @@ void main() {
   ) async {
     final polling = TrackerController(
       transitRepository: repo,
-      preferencesRepository: PreferencesRepository(),
+      preferencesRepository: prefs,
       gps: gps,
     );
     try {
@@ -306,7 +308,7 @@ void main() {
       ctrl.dispose();
       ctrl = TrackerController(
         transitRepository: repo,
-        preferencesRepository: PreferencesRepository(),
+        preferencesRepository: prefs,
         gps: gps,
       );
       await ctrl.initialize();
@@ -388,6 +390,24 @@ void main() {
     await tester.tap(find.text('Замын талд тааруулж чиглэл сонгох'));
     await tester.pumpAndSettle();
     expect(ctrl.autoSide, isTrue);
+    final close = find.byTooltip('Тохиргоог хаах');
+    final originalY = tester.getCenter(close).dy;
+    await tester.ensureVisible(find.byType(TextField).last);
+    await tester.tap(find.byType(TextField).last);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(close).dy, originalY);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    tester.view.resetViewInsets();
+    expect(find.text('Тохиргоо'), findsNothing);
+    expect(find.byType(TemplateStrip), findsOneWidget);
+    expect(ctrl.autoSide, isTrue);
+    showTrafficSettingsSheet(context: ctx, controller: ctrl);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

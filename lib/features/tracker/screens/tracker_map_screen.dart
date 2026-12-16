@@ -127,7 +127,9 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
       getActiveCount: () => _ctrl.activeRoutes.length,
       isFavorite: _ctrl.isFavorite,
       onToggleFavorite: _ctrl.toggleFavorite,
-      onToggleRoute: _handleToggleRoute,
+      onToggleRoute: _ctrl.toggleSearchRoute,
+      getRecent: () => _ctrl.recentRoutes,
+      onClearRecent: _ctrl.clearRecentRoutes,
       onClearAll: _ctrl.clearAllRoutes,
       onViewOnMap: _ctrl.fitAllActiveRoutes,
     );

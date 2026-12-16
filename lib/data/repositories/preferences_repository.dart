@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/constants/transit_constants.dart';
 import '../../domain/entities/bus_route.dart';
+import '../datasources/device_route_store.dart';
 
 class SavedRouteEntry {
   final int routeId;
@@ -38,20 +39,24 @@ class SavedRouteEntry {
 
 /// Persists user's active tracked routes & direction preferences across launches.
 class PreferencesRepository {
+  final DeviceRouteStore _routes;
+  PreferencesRepository({DeviceRouteStore? routes})
+    : _routes = routes ?? DeviceRouteStore();
+
+  Future<List<int>> loadRecentRoutes() => _loadIds(DeviceRouteStore.history);
+
+  Future<void> saveRecentRoutes(List<int> ids) =>
+      _routes.write(DeviceRouteStore.history, ids);
+
   Future<void> saveActiveRoutes(List<SavedRouteEntry> entries) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        TransitConstants.savedRoutesPrefKey,
-        jsonEncode(entries),
-      );
+      await _routes.write(TransitConstants.savedRoutesPrefKey, entries);
     } catch (_) {}
   }
 
   Future<List<SavedRouteEntry>> loadSavedRoutes() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(TransitConstants.savedRoutesPrefKey);
+      final raw = await _routes.read(TransitConstants.savedRoutesPrefKey);
       if (raw == null || raw.isEmpty) return const [];
       final list = jsonDecode(raw) as List;
       return SavedRouteEntry.decode(list);
@@ -60,13 +65,13 @@ class PreferencesRepository {
     }
   }
 
-  static const _templatesKey = 'ub_bus_templates_v1';
   static const _autoKey = 'ub_bus_auto_side_v1';
 
   Future<Map<String, List<SavedRouteEntry>>> loadTemplates() async {
-    final prefs = await SharedPreferences.getInstance();
     try {
-      final raw = jsonDecode(prefs.getString(_templatesKey) ?? '{}') as Map;
+      final raw =
+          jsonDecode(await _routes.read(DeviceRouteStore.templates) ?? '{}')
+              as Map;
       return {
         for (final entry in raw.entries)
           if (entry.value is List && entry.value.isNotEmpty)
@@ -80,8 +85,8 @@ class PreferencesRepository {
   Future<bool> saveTemplates(
     Map<String, List<SavedRouteEntry>> templates,
   ) async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.setString(_templatesKey, jsonEncode(templates));
+    await _routes.write(DeviceRouteStore.templates, templates);
+    return true;
   }
 
   Future<bool> loadAutoSide() async =>
@@ -93,18 +98,16 @@ class PreferencesRepository {
 
   Future<void> saveFavoriteRouteIds(List<int> routeIds) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        TransitConstants.favoriteRoutesPrefKey,
-        jsonEncode(routeIds),
-      );
+      await _routes.write(TransitConstants.favoriteRoutesPrefKey, routeIds);
     } catch (_) {}
   }
 
-  Future<List<int>> loadFavoriteRouteIds() async {
+  Future<List<int>> loadFavoriteRouteIds() =>
+      _loadIds(TransitConstants.favoriteRoutesPrefKey);
+
+  Future<List<int>> _loadIds(String key) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(TransitConstants.favoriteRoutesPrefKey);
+      final raw = await _routes.read(key);
       if (raw == null || raw.isEmpty) return const [];
       final list = jsonDecode(raw) as List;
       return list.whereType<num>().map((e) => e.toInt()).toList();

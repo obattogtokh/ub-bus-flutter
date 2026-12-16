@@ -31,6 +31,35 @@ class TrackerController extends ChangeNotifier {
 
   final Map<int, TrackedRouteState> _activeRoutes = {};
   final Map<String, AnimatedBusState> _animatedBuses = {};
+  final _recentIds = <int>[];
+  List<BusRoute> get recentRoutes =>
+      _recentIds.map(_transitRepo.getRouteById).whereType<BusRoute>().toList();
+
+  Future<void> toggleSearchRoute(BusRoute route) async {
+    if (!isRouteTracked(route.routeId) &&
+        _recentIds.firstOrNull != route.routeId) {
+      _recentIds.remove(route.routeId);
+      _recentIds.insert(0, route.routeId);
+      if (_recentIds.length > 10) _recentIds.removeLast();
+      unawaited(_saveHistory());
+    }
+    await toggleRoute(route);
+  }
+
+  void clearRecentRoutes() {
+    _recentIds.clear();
+    _notifyHud();
+    unawaited(_saveHistory());
+  }
+
+  Future<void> _saveHistory() async {
+    try {
+      await _prefsRepo.saveRecentRoutes(_recentIds.toList());
+    } catch (error) {
+      debugPrint('Could not save local route history: $error');
+    }
+  }
+
   final Set<int> _favoriteRouteIds = {};
 
   /// Fires once per second for ONLY the tiny countdown text (zero map rebuilds!).
@@ -185,6 +214,9 @@ class TrackerController extends ChangeNotifier {
     _autoSide = await _prefsRepo.loadAutoSide();
     _templates.addAll(await _prefsRepo.loadTemplates());
     final saved = await _prefsRepo.loadSavedRoutes();
+    _recentIds
+      ..clear()
+      ..addAll((await _prefsRepo.loadRecentRoutes()).take(10));
     final savedFavs = await _prefsRepo.loadFavoriteRouteIds();
     final savedKey = await _prefsRepo.loadTomTomApiKey();
     _dockKey = await _prefsRepo.loadDockKey();
