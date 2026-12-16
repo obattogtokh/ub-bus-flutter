@@ -165,7 +165,7 @@ void main() {
     },
   );
 
-  testWidgets('save and reapply a journey from the map strip at 320px', (
+  testWidgets('edit a template independently of the map at 320px', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 640);
@@ -173,6 +173,9 @@ void main() {
     addTearDown(tester.view.reset);
     final c = await create();
     await c.addRoute(route);
+    await c.saveTemplate('Гэр');
+    await c.saveTemplate('Ажил');
+    c.clearAllRoutes();
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.dark(),
@@ -184,20 +187,103 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byIcon(Icons.add_rounded));
+    await tester.longPress(find.text('Гэр'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Төв');
-    await tester.pump();
+    await tester.tap(find.text('Явах'));
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(c.templateDraft('Гэр')[route.routeId], RouteDirectionFilter.all);
+    await tester.tap(find.byTooltip('“Гэр” загварыг засах'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Ажил');
+    await tester.pumpAndSettle();
+    expect(find.text('Энэ нэрээр хадгалсан байна'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'Өглөө');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('${route.name} чиглэлийг хасах'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Хадгалах'))
+          .onPressed,
+      isNull,
+    );
+    await tester.enterText(find.byType(TextField).last, other.name);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, other.name).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Буцах'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Хадгалах'));
     await tester.pumpAndSettle();
-    c.clearAllRoutes();
-    await tester.pump();
-    await tester.tap(find.text('Төв'));
-    await tester.pumpAndSettle();
-    expect(c.activeRoutes.keys, [route.routeId]);
-    expect(tester.takeException(), isNull);
+    expect(find.text('Загвар засах'), findsNothing);
+    expect(c.activeRoutes, isEmpty);
+    expect(c.templateNames, ['Өглөө', 'Ажил']);
+    await tester.pumpWidget(const SizedBox());
     c.dispose();
+    final restored = await create();
+    restored.applyTemplate('Өглөө');
+    expect(restored.activeRoutes.keys, [other.routeId]);
+    expect(
+      restored.activeRoutes.values.single.filter,
+      RouteDirectionFilter.returnDir,
+    );
+    expect(restored.activeRoutes.values.single.pinned, isTrue);
+    expect(restored.templateDraft('Ажил'), {
+      route.routeId: RouteDirectionFilter.all,
+    });
+    restored.dispose();
   });
+
+  testWidgets(
+    'save, reapply and delete a journey from the map strip at 320px',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final c = await create();
+      await c.addRoute(route);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.dark(),
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: c,
+              builder: (_, _) =>
+                  TemplateStrip(controller: c, onSettings: () {}),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byIcon(Icons.add_rounded));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Төв');
+      await tester.pump();
+      await tester.tap(find.text('Хадгалах'));
+      await tester.pumpAndSettle();
+      c.clearAllRoutes();
+      await tester.pump();
+      await tester.tap(find.text('Төв'));
+      await tester.pumpAndSettle();
+      expect(c.activeRoutes.keys, [route.routeId]);
+      final remove = find.byTooltip('“Төв” загварыг устгах');
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(find.text('“Төв” загварыг устгах уу?'), findsOneWidget);
+      await tester.tap(find.text('Болих'));
+      await tester.pumpAndSettle();
+      expect(c.templateNames, ['Төв']);
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Устгах'));
+      await tester.pumpAndSettle();
+      expect(find.text('Төв'), findsNothing);
+      expect(await prefs.loadTemplates(), isEmpty);
+      expect(c.activeRoutes.keys, [route.routeId]);
+      expect(tester.takeException(), isNull);
+      c.dispose();
+    },
+  );
 
   testWidgets(
     'two compact favorites fit side by side and selected direction wraps',

@@ -876,6 +876,38 @@ class TrackerController extends ChangeNotifier {
     return _writeTemplates({..._templates, name: _selection(snapshot: true)});
   }
 
+  Map<int, RouteDirectionFilter> templateDraft(String name) => {
+    for (final entry in _templates[name] ?? const <SavedRouteEntry>[])
+      entry.routeId: entry.filter,
+  };
+
+  BusRoute? catalogRoute(int id) => _transitRepo.getRouteById(id);
+  RouteDirections catalogDirections(int id) =>
+      _transitRepo.getRouteDirections(id);
+
+  Future<bool> updateTemplate(
+    String original,
+    String name,
+    Map<int, RouteDirectionFilter> routes,
+  ) async {
+    name = name.trim();
+    if (!_templates.containsKey(original) ||
+        name.isEmpty ||
+        routes.isEmpty ||
+        (original != name && _templates.containsKey(name))) {
+      return false;
+    }
+    final updated = [
+      for (final e in routes.entries)
+        SavedRouteEntry(routeId: e.key, filter: e.value, pinned: true),
+    ];
+    // Rename and replace the selection in one write, keeping its strip position.
+    return _writeTemplates({
+      for (final e in _templates.entries)
+        if (e.key == original) name: updated else e.key: e.value,
+    });
+  }
+
   Future<bool> deleteTemplate(String name) =>
       _writeTemplates({..._templates}..remove(name));
 
