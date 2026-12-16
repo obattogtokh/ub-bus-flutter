@@ -18,7 +18,7 @@ Future<void> showActiveRoutesSheet({
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
     builder: (ctx) => ListenableBuilder(
-      listenable: controller,
+      listenable: Listenable.merge([controller, controller.statusSignal]),
       builder: (ctx, _) {
         final routes = controller.activeRoutes.values.toList();
         return DraggableScrollableSheet(

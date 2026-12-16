@@ -33,57 +33,57 @@ class SpeedLayer extends StatelessWidget {
   final TrackerController controller;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: controller.trafficLayerSignal,
     builder: (_, _) {
       if (controller.trafficEnabled && controller.dockKey.isNotEmpty) {
-        return ListenableBuilder(
-          listenable: controller.trafficLayerSignal,
-          builder: (_, _) => IgnorePointer(
-            child: PolylineLayer(
-              polylines: [
-                for (final road in controller.trafficRoads)
-                  Polyline(
-                    points: road.points,
-                    strokeWidth: 5,
-                    color:
-                        (switch (road.level) {
-                          TrafficLevel.free => Colors.green,
-                          TrafficLevel.slow => Colors.amber,
-                          TrafficLevel.jam => Colors.red,
-                        }).withValues(
-                          alpha:
-                              DateTime.now()
-                                      .difference(road.measuredAt)
-                                      .inMinutes >=
-                                  5
-                              ? .35
-                              : road.highConfidence
-                              ? 1
-                              : .65,
-                        ),
-                  ),
-              ],
-            ),
+        return IgnorePointer(
+          child: PolylineLayer(
+            polylines: [
+              for (final road in controller.trafficRoads)
+                Polyline(
+                  points: road.points,
+                  strokeWidth: 5,
+                  color:
+                      (switch (road.level) {
+                        TrafficLevel.free => Colors.green,
+                        TrafficLevel.slow => Colors.amber,
+                        TrafficLevel.jam => Colors.red,
+                      }).withValues(
+                        alpha:
+                            DateTime.now()
+                                    .difference(road.measuredAt)
+                                    .inMinutes >=
+                                5
+                            ? .35
+                            : road.highConfidence
+                            ? 1
+                            : .65,
+                      ),
+                ),
+            ],
           ),
         );
       }
       if (!controller.trafficEnabled || controller.hasTrafficApiKey) {
         return const SizedBox.shrink();
       }
-      return IgnorePointer(
-        child: PolylineLayer(
-          polylines: [
-            for (final seg in _visibleSpeeds(controller))
-              Polyline(
-                points: seg.points,
-                strokeWidth: 6,
-                color: seg.speed < 10
-                    ? Colors.red
-                    : seg.speed < 20
-                    ? Colors.amber
-                    : Colors.greenAccent,
-              ),
-          ],
+      return ListenableBuilder(
+        listenable: controller,
+        builder: (_, _) => IgnorePointer(
+          child: PolylineLayer(
+            polylines: [
+              for (final seg in _visibleSpeeds(controller))
+                Polyline(
+                  points: seg.points,
+                  strokeWidth: 6,
+                  color: seg.speed < 10
+                      ? Colors.red
+                      : seg.speed < 20
+                      ? Colors.amber
+                      : Colors.greenAccent,
+                ),
+            ],
+          ),
         ),
       );
     },

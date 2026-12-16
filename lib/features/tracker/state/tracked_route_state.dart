@@ -22,20 +22,32 @@ class TrackedRouteState {
   DateTime? receivedAt;
   DateTime? changedAt;
 
-  /// Compare the reported records, ignoring arrival time, order and road snapping.
-  void acceptSnapshot(List<LiveBus> buses, DateTime received) {
-    final previous = {
-      for (final b in allBuses) b.id: (b.stationSeq, b.segmentFlag),
-    };
-    if (receivedAt == null ||
-        previous.length != buses.length ||
-        buses.any((b) => previous[b.id] != (b.stationSeq, b.segmentFlag))) {
-      changedAt = received;
+  /// A new road shape may move a marker without changing the reported stop.
+  /// Repeated responses still advance the clock and speed observations.
+  bool acceptSnapshot(List<LiveBus> buses, DateTime received) {
+    final previous = {for (final bus in allBuses) bus.id: bus};
+    var changed = receivedAt == null || previous.length != buses.length;
+    var projected = false;
+    for (final bus in buses) {
+      final old = previous[bus.id];
+      if (old == null ||
+          old.stationSeq != bus.stationSeq ||
+          old.segmentFlag != bus.segmentFlag) {
+        changed = true;
+        break;
+      }
+      if (old.latitude != bus.latitude ||
+          old.longitude != bus.longitude ||
+          old.heading != bus.heading) {
+        projected = true;
+      }
     }
+    if (changed) changedAt = received;
     failed = false;
     receivedAt = received;
     speeds.observe(this, buses);
     allBuses = buses;
+    return changed || projected;
   }
 
   static String clock(DateTime? time) => time == null
@@ -108,6 +120,7 @@ class AnimatedBusState {
   final double toHeading;
   final LiveBus bus;
   final Color color;
+  final int routeId;
   final String routeName;
   final String key;
   final int? stationId;
@@ -119,6 +132,7 @@ class AnimatedBusState {
     required this.toHeading,
     required this.bus,
     required this.color,
+    required this.routeId,
     required this.routeName,
     required this.key,
     this.stationId,

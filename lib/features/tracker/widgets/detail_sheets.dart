@@ -6,6 +6,7 @@ import '../state/tracked_route_state.dart';
 Future<void> showBusDetailsSheet(
   BuildContext context,
   AnimatedBusState anim, {
+  DateTime? receivedAt,
   VoidCallback? onArrivals,
 }) {
   final bus = anim.bus;
@@ -59,7 +60,7 @@ Future<void> showBusDetailsSheet(
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    TrackedRouteState.clock(bus.updatedAt),
+                    TrackedRouteState.clock(receivedAt ?? bus.updatedAt),
                     style: const TextStyle(
                       color: Color(0xFF4ADE80),
                       fontSize: 11,

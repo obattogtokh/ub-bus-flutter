@@ -146,6 +146,10 @@ class CsvTransitDataSource {
     double radiusMeters = 600,
     int limit = 15,
   }) {
+    if (limit <= 0) return const [];
+    // GPS asks for the nearest three even outside the usual search radius.
+    // Keep just the best k and prune using latitude, a lower bound on distance.
+    final nearest = radiusMeters == double.infinity && limit <= 16;
     // Fast bounding-box pre-filter before trig Haversine
     final latDelta = radiusMeters / 111000.0 + 0.001;
     final lonDelta = radiusMeters / 74000.0 + 0.001;
@@ -156,12 +160,24 @@ class CsvTransitDataSource {
           (st.longitude - lon).abs() > lonDelta) {
         continue;
       }
+      if (nearest && hits.length == limit &&
+          (st.latitude - lat).abs() * 111000 > hits.last.$1) {
+        continue;
+      }
       final d = GeoUtils.haversineMeters(lat, lon, st.latitude, st.longitude);
-      if (d <= radiusMeters) {
+      if (nearest) {
+        if (hits.length == limit && d >= hits.last.$1) continue;
+        var index = hits.length;
+        while (index > 0 && d < hits[index - 1].$1) {
+          index--;
+        }
+        hits.insert(index, (d, st));
+        if (hits.length > limit) hits.removeLast();
+      } else if (d <= radiusMeters) {
         hits.add((d, st));
       }
     }
-    hits.sort((a, b) => a.$1.compareTo(b.$1));
+    if (!nearest) hits.sort((a, b) => a.$1.compareTo(b.$1));
 
     final results = <NearbyStopResult>[];
     for (final (dist, st) in hits.take(limit)) {

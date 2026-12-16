@@ -41,6 +41,8 @@ class TrackerController extends ChangeNotifier {
   /// Fires ONLY when route polylines, stop circles, direction filters, or nearby pins change.
   final LayerSignal mapStaticLayerSignal = LayerSignal();
 
+  final LayerSignal statusSignal = LayerSignal();
+  final LayerSignal nearbySignal = LayerSignal();
   final LayerSignal locationLayerSignal = LayerSignal();
 
   /// Live positions and GPS-based highlighting.
@@ -248,6 +250,8 @@ class TrackerController extends ChangeNotifier {
     countdownNotifier.dispose();
     mapStaticLayerSignal.dispose();
     busLayerSignal.dispose();
+    statusSignal.dispose();
+    nearbySignal.dispose();
     locationLayerSignal.dispose();
     trafficLayerSignal.dispose();
     _transitRepo.dispose();
@@ -566,7 +570,7 @@ class TrackerController extends ChangeNotifier {
     _refreshInFlight = true;
     // Count from the start, so network latency is not added to every cycle.
     countdownNotifier.value = TransitConstants.liveRefreshInterval.inSeconds;
-    _notifyHud();
+    if (!_disposed) statusSignal.emit();
     try {
       for (final st in _activeRoutes.values.toList()) {
         if (_disposed || _appPaused) break;
@@ -575,7 +579,7 @@ class TrackerController extends ChangeNotifier {
       }
     } finally {
       _refreshInFlight = false;
-      _notifyHud();
+      if (!_disposed) statusSignal.emit();
     }
   }
 
@@ -584,6 +588,8 @@ class TrackerController extends ChangeNotifier {
     required bool forceRefresh,
   }) async {
     st.polling = true;
+    final wasFailed = st.failed;
+    final bool changed;
     try {
       final buses = await _transitRepo.fetchLiveBuses(
         routeId: st.route.routeId,
@@ -593,7 +599,7 @@ class TrackerController extends ChangeNotifier {
         forceRefresh: forceRefresh,
       );
       if (!_current(st) || _appPaused) return;
-      st.acceptSnapshot(buses, DateTime.now());
+      changed = st.acceptSnapshot(buses, DateTime.now());
     } catch (_) {
       if (!_current(st) || _appPaused) return;
       st.failed = true;
@@ -603,8 +609,9 @@ class TrackerController extends ChangeNotifier {
       st.polling = false;
     }
     // Publish immediately. A timeout on another line must not hide this reply.
-    if (_syncAnimatedBuses(animate: true)) _notifyBusLayer();
-    _notifyHud();
+    if (changed && _syncAnimatedBuses(animate: true)) _notifyBusLayer();
+    if (changed || wasFailed) _notifyHud();
+    if (!_disposed) statusSignal.emit();
   }
 
   /// Syncs animated bus states and returns `true` ONLY if any bus appeared,
@@ -633,10 +640,20 @@ class TrackerController extends ChangeNotifier {
             toHeading: targetHeading,
             bus: bus,
             color: st.color,
+            routeId: st.route.routeId,
             routeName: st.route.name,
             stationId: st.stopBySeq[bus.stationSeq]?.stationId,
           );
         } else {
+          if (prev.from == prev.to &&
+              prev.to == target &&
+              prev.fromHeading == prev.toHeading &&
+              prev.toHeading == targetHeading &&
+              prev.bus.heading == bus.heading &&
+              prev.bus.segmentFlag == bus.segmentFlag &&
+              prev.bus.stationSeq == bus.stationSeq) {
+            continue;
+          }
           final curLat =
               prev.from.latitude + (prev.to.latitude - prev.from.latitude) * t;
           final curLon =
@@ -666,6 +683,7 @@ class TrackerController extends ChangeNotifier {
                 : targetHeading,
             bus: bus,
             color: st.color,
+            routeId: st.route.routeId,
             routeName: st.route.name,
             stationId: st.stopBySeq[bus.stationSeq]?.stationId,
           );
@@ -686,6 +704,7 @@ class TrackerController extends ChangeNotifier {
   // ---- Nearby Stops & GPS ----
 
   void updateNearbySearch(LatLng center, {bool followGps = false}) {
+    if (_disposed) return;
     _followNearby = followGps;
     _nearbyCenter = center;
     _nearbyStops = _transitRepo.findNearbyStops(
@@ -694,8 +713,7 @@ class TrackerController extends ChangeNotifier {
       radiusMeters: _nearbyRadiusMeters,
       limit: 15,
     );
-    _notifyStaticMap();
-    _notifyHud();
+    nearbySignal.emit();
   }
 
   void setNearbyRadius(double radiusMeters, LatLng fallbackCenter) {
@@ -760,10 +778,10 @@ class TrackerController extends ChangeNotifier {
       if (_followNearby && point == null) {
         _nearbyCenter = null;
         _nearbyStops = const [];
-        _notifyStaticMap();
+        nearbySignal.emit();
       }
-      _notifyHud();
     }
+    if (changed) _notifyHud();
   }
 
   bool _applySide(TrackedRouteState state) {

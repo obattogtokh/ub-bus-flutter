@@ -116,7 +116,10 @@ class _TrafficSettingsSheetBodyState extends State<_TrafficSettingsSheetBody> {
                 ),
               ),
               ListenableBuilder(
-                listenable: widget.controller,
+                listenable: Listenable.merge([
+                  widget.controller,
+                  widget.controller.locationLayerSignal,
+                ]),
                 builder: (ctx, _) {
                   final ctrl = widget.controller;
                   final accuracy = ctrl.gpsAccuracy;

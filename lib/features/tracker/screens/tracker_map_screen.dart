@@ -162,7 +162,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     }
     showNearbyStopsSheet(
       context: context,
-      changes: _ctrl,
+      changes: Listenable.merge([_ctrl, _ctrl.nearbySignal]),
       getStops: () => _ctrl.nearbyStops,
       getRadiusMeters: () => _ctrl.nearbyRadiusMeters,
       isTracked: _ctrl.isRouteTracked,
@@ -208,6 +208,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
               showBusDetailsSheet(
                 context,
                 state,
+                receivedAt: _ctrl.activeRoutes[state.routeId]?.receivedAt,
                 onArrivals: stop == null ? null : () => _openArrivals(stop),
               );
             },
@@ -255,7 +256,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
             child: SafeArea(
               top: false,
               child: ListenableBuilder(
-                listenable: _ctrl,
+                listenable: Listenable.merge([_ctrl, _ctrl.trafficLayerSignal]),
                 builder: (_, _) => _ctrl.trafficEnabled
                     ? Align(
                         alignment: Alignment.centerLeft,
@@ -290,7 +291,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
             child: SafeArea(
               top: false,
               child: ListenableBuilder(
-                listenable: _ctrl,
+                listenable: Listenable.merge([_ctrl, _ctrl.statusSignal]),
                 builder: (_, _) => LiveStatusBar(
                   activeRouteCount: _ctrl.activeRoutes.length,
                   totalVisibleBuses: _ctrl.totalVisibleBuses,
