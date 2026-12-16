@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../../../app/app_theme.dart';
-import '../../../domain/entities/bus_stop.dart';
 import '../state/tracked_route_state.dart';
 
-Future<void> showBusDetailsSheet(BuildContext context, AnimatedBusState anim) {
+Future<void> showBusDetailsSheet(
+  BuildContext context,
+  AnimatedBusState anim, {
+  VoidCallback? onArrivals,
+}) {
   final bus = anim.bus;
-  final ageSec = DateTime.now().difference(bus.updatedAt).inSeconds;
   final dirText = bus.direction == 'outbound' ? '→ Явах' : '← Буцах';
 
   return showModalBottomSheet<void>(
@@ -29,8 +31,10 @@ Future<void> showBusDetailsSheet(BuildContext context, AnimatedBusState anim) {
                 Container(
                   width: 12,
                   height: 12,
-                  decoration:
-                      BoxDecoration(color: anim.color, shape: BoxShape.circle),
+                  decoration: BoxDecoration(
+                    color: anim.color,
+                    shape: BoxShape.circle,
+                  ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -46,15 +50,17 @@ Future<void> showBusDetailsSheet(BuildContext context, AnimatedBusState anim) {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0x2222C55E),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Text(
-                    'LIVE',
-                    style: TextStyle(
+                  child: Text(
+                    TrackedRouteState.clock(bus.updatedAt),
+                    style: const TextStyle(
                       color: Color(0xFF4ADE80),
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
@@ -65,57 +71,31 @@ Future<void> showBusDetailsSheet(BuildContext context, AnimatedBusState anim) {
             ),
             const SizedBox(height: 12),
             _infoRow('Чиглэл', '$dirText (${bus.directionLabel})'),
-            _infoRow('Төлөв', '${bus.movementStatus} (буудал #${bus.stationSeq})'),
-            if (bus.currentStop != null) _infoRow('Одоогийн буудал', bus.currentStop!),
-            if (bus.nextStop != null) _infoRow('Дараагийн буудал', bus.nextStop!),
-            _infoRow('Чиг өнцөг', bus.heading != null ? '${bus.heading}°' : '—'),
-            _infoRow('Шинэчлэгдсэн', '$ageSec секундийн өмнө'),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-Future<void> showStopDetailsSheet(
-  BuildContext context, {
-  required BusStop stop,
-  required String routeName,
-  required bool isReturn,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: AppTheme.surface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
-    builder: (_) => SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '$routeName · #${stop.sequence} ${stop.name}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            _infoRow(
+              'Төлөв',
+              '${bus.movementStatus} (буудал #${bus.stationSeq})',
             ),
-            if (stop.nameEn.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  stop.nameEn,
-                  style: const TextStyle(color: AppTheme.textMuted),
-                ),
+            if (bus.currentStop != null)
+              _infoRow('Одоогийн буудал', bus.currentStop!),
+            if (bus.nextStop != null)
+              _infoRow('Дараагийн буудал', bus.nextStop!),
+            _infoRow(
+              'Чиг өнцөг',
+              bus.heading != null ? '${bus.heading}°' : '—',
+            ),
+            const Text(
+              'Цаг нь хариу авсан мөчийг заана. Буудал хоорондын байрлалыг ойролцоогоор тооцсон.',
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            ),
+            if (onArrivals != null)
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  onArrivals();
+                },
+                icon: const Icon(Icons.schedule),
+                label: Text('${bus.currentStop} · Ирэх автобуснууд'),
               ),
-            const SizedBox(height: 8),
-            Text(
-              '${isReturn ? "← Буцах чиглэл" : "→ Явах чиглэл"} · '
-              '${stop.latitude.toStringAsFixed(5)}, ${stop.longitude.toStringAsFixed(5)}',
-              style: const TextStyle(color: AppTheme.accent, fontSize: 12.5),
-            ),
           ],
         ),
       ),
@@ -146,4 +126,38 @@ Widget _infoRow(String label, String value) {
       ],
     ),
   );
+}
+
+Future<void> showStationBuses(
+  BuildContext context,
+  List<AnimatedBusState> buses,
+  ValueChanged<AnimatedBusState> onSelect,
+) async {
+  final selected = await showModalBottomSheet<AnimatedBusState>(
+    context: context,
+    backgroundColor: AppTheme.surface,
+    showDragHandle: true,
+    builder: (_) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          ListTile(
+            title: Text(
+              '${buses.first.bus.currentStop} · ${buses.length} автобус',
+            ),
+          ),
+          for (final entry in buses)
+            ListTile(
+              leading: Icon(Icons.directions_bus, color: entry.color),
+              title: Text('${entry.routeName} · ${entry.bus.id}'),
+              subtitle: Text(
+                '№ ${entry.stationId} · ${entry.bus.directionLabel}',
+              ),
+              onTap: () => Navigator.pop(context, entry),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (selected != null && context.mounted) onSelect(selected);
 }

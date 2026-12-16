@@ -237,11 +237,10 @@ class _RouteSearchSheetBodyState extends State<_RouteSearchSheetBody> {
                             ),
                             title: Text(
                               '${r.startStation} ↔ ${r.endStation}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                              softWrap: true,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 13.5,
+                                fontSize: 11.5,
                               ),
                             ),
                             subtitle: Text(

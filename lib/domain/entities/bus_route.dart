@@ -30,6 +30,12 @@ class RouteDirections {
     required this.outbound,
     required this.returnDir,
   });
+
+  bool isTerminus(int sequence) =>
+      sequence == outbound.startSeq ||
+      sequence == outbound.endSeq ||
+      sequence == returnDir.startSeq ||
+      sequence == returnDir.endSeq;
 }
 
 class BusRoute {

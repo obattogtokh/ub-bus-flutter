@@ -114,95 +114,114 @@ Future<void> showSavedRoutesSheet({
                             ],
                           ),
                         )
-                      : ListView.separated(
+                      : GridView.builder(
                           controller: scrollCtrl,
+                          padding: const EdgeInsets.all(10),
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount:
+                                    (MediaQuery.sizeOf(ctx).width / 168)
+                                        .floor()
+                                        .clamp(2, 4),
+                                mainAxisExtent:
+                                    46 +
+                                    MediaQuery.textScalerOf(ctx).scale(11) * 4,
+                                crossAxisSpacing: 8,
+                                mainAxisSpacing: 8,
+                              ),
                           itemCount: favorites.length,
-                          separatorBuilder: (_, _) =>
-                              const Divider(height: 1, color: AppTheme.border),
                           itemBuilder: (_, i) {
                             final r = favorites[i];
                             final tracked = isTracked(r.routeId);
-                            return ListTile(
-                              contentPadding:
-                                  const EdgeInsets.fromLTRB(14, 4, 8, 4),
-                              onTap: () {
-                                onToggleRoute(r);
-                              },
-                              leading: Container(
-                                constraints: const BoxConstraints(minWidth: 54),
-                                height: 36,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 6),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: tracked
-                                      ? const Color(0x3322C55E)
-                                      : const Color(0x2238BDF8),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: tracked
-                                        ? AppTheme.success
-                                        : AppTheme.accent,
-                                  ),
+                            final color = tracked
+                                ? AppTheme.success
+                                : AppTheme.accent;
+                            return Material(
+                              color: tracked
+                                  ? const Color(0xff103832)
+                                  : AppTheme.bgDark,
+                              shape: RoundedRectangleBorder(
+                                side: BorderSide(
+                                  color: tracked ? color : AppTheme.border,
                                 ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    r.name,
-                                    maxLines: 1,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                ),
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                              title: Text(
-                                '${r.startStation} ↔ ${r.endStation}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                              subtitle: Text(
-                                tracked
-                                    ? 'Газрын зурагт идэвхтэй · ${r.stopCount} буудал'
-                                    : '${r.stopCount} буудал · Дарж нэмэх',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: tracked
-                                      ? const Color(0xFF4ADE80)
-                                      : AppTheme.textMuted,
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    tracked
-                                        ? Icons.check_circle_rounded
-                                        : Icons.add_circle_outline_rounded,
-                                    size: 20,
-                                    color: tracked
-                                        ? AppTheme.success
-                                        : AppTheme.textMuted,
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => onToggleRoute(r),
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 9,
+                                    right: 4,
+                                    bottom: 5,
                                   ),
-                                  IconButton(
-                                    tooltip: 'Хадгалснаас хасах',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(
-                                      Icons.star_rounded,
-                                      color: Color(0xFFF59E0B),
-                                    ),
-                                    onPressed: () {
-                                      onToggleFavorite(r.routeId);
-                                    },
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            tracked
+                                                ? Icons.check_circle
+                                                : Icons.add_circle_outline,
+                                            size: 16,
+                                            color: color,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Expanded(
+                                            child: Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: FittedBox(
+                                                fit: BoxFit.scaleDown,
+                                                child: Text(
+                                                  r.name,
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                    color: color,
+                                                    fontSize: 14,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            constraints:
+                                                const BoxConstraints.tightFor(
+                                                  width: 34,
+                                                  height: 34,
+                                                ),
+                                            padding: EdgeInsets.zero,
+                                            style: IconButton.styleFrom(
+                                              tapTargetSize:
+                                                  MaterialTapTargetSize
+                                                      .shrinkWrap,
+                                            ),
+                                            tooltip: 'Хадгалснаас хасах',
+                                            icon: const Icon(
+                                              Icons.star_rounded,
+                                              size: 20,
+                                              color: Color(0xfffbbf24),
+                                            ),
+                                            onPressed: () =>
+                                                onToggleFavorite(r.routeId),
+                                          ),
+                                        ],
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          '${r.startStation} ↔ ${r.endStation}',
+                                          maxLines: 3,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            height: 1.2,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             );
                           },

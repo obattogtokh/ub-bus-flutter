@@ -156,7 +156,30 @@ abstract final class GeoUtils {
     }
 
     final first = stations.first;
-    final turn = stations[bestIdx];
+    // Some lines have distinct arrival and boarding platforms at the turn
+    // (e.g. Ч:61, sequences 15 and 16). Either can be farther from the origin.
+    final farthest = stations[bestIdx];
+    var arrival = bestIdx;
+    var departure = bestIdx;
+    for (final i in [bestIdx - 1, bestIdx + 1]) {
+      if (i <= 0 || i >= stations.length - 1) continue;
+      final other = stations[i];
+      if (other.stationId == farthest.stationId ||
+          other.name.isEmpty ||
+          other.name != farthest.name) {
+        continue;
+      }
+      final gap = haversineMeters(
+        farthest.latitude, farthest.longitude, other.latitude, other.longitude,
+      );
+      if (gap <= 200) {
+        arrival = math.min(bestIdx, i);
+        departure = math.max(bestIdx, i);
+        break;
+      }
+    }
+    final turn = stations[arrival];
+    final back = stations[departure];
     final last = stations.last;
 
     return RouteDirections(
@@ -166,14 +189,14 @@ abstract final class GeoUtils {
         to: turn.name,
         startSeq: first.sequence,
         endSeq: turn.sequence,
-        stopCount: bestIdx + 1,
+        stopCount: arrival + 1,
       ),
       returnDir: DirectionHalf(
-        from: turn.name,
+        from: back.name,
         to: last.name,
-        startSeq: turn.sequence,
+        startSeq: back.sequence,
         endSeq: last.sequence,
-        stopCount: stations.length - bestIdx,
+        stopCount: stations.length - departure,
       ),
     );
   }

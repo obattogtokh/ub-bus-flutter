@@ -4,6 +4,8 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/constants/transit_constants.dart';
 import '../../../domain/entities/bus_route.dart';
+import '../../../domain/entities/bus_stop.dart';
+import 'stop_board_screen.dart';
 import '../state/tracked_route_state.dart';
 import '../state/tracker_controller.dart';
 import '../widgets/active_route_chips.dart';
@@ -13,7 +15,9 @@ import '../widgets/live_status_bar.dart';
 import '../widgets/nearby_stops_sheet.dart';
 import '../widgets/route_search_sheet.dart';
 import '../widgets/saved_routes_sheet.dart';
+import '../widgets/speed_layer.dart';
 import '../widgets/top_search_bar.dart';
+import '../widgets/template_strip.dart';
 import '../widgets/tracker_map_view.dart';
 import '../widgets/traffic_settings_sheet.dart';
 
@@ -55,7 +59,8 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final paused = state == AppLifecycleState.paused ||
+    final paused =
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden;
     _ctrl.setAppPaused(paused);
@@ -79,7 +84,12 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
       _mapController.fitCamera(
         CameraFit.bounds(
           bounds: LatLngBounds.fromPoints(pts),
-          padding: const EdgeInsets.fromLTRB(32, 150, 32, 90),
+          padding: EdgeInsets.fromLTRB(
+            32,
+            (MediaQuery.sizeOf(context).height * .32).clamp(95, 210),
+            32,
+            98,
+          ),
         ),
       );
     } else if (pts.length == 1) {
@@ -135,9 +145,20 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
     );
   }
 
+  void _openArrivals(BusStop stop) {
+    final board = _ctrl.boardFor(stop);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => StopBoardScreen(board: board)),
+    );
+  }
+
   void _openNearbySheet() {
     if (_ctrl.nearbyCenter == null) {
-      _ctrl.updateNearbySearch(_mapController.camera.center);
+      final gps = _ctrl.userGpsLocation;
+      _ctrl.updateNearbySearch(
+        gps ?? _mapController.camera.center,
+        followGps: gps != null,
+      );
     }
     showNearbyStopsSheet(
       context: context,
@@ -151,32 +172,18 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
           _ctrl.updateNearbySearch(_mapController.camera.center),
       onRadiusChanged: (r) =>
           _ctrl.setNearbyRadius(r, _mapController.camera.center),
+      onArrivals: _openArrivals,
       onPanToStop: (pt) => _mapController.move(pt, 15.5),
       onToggleRoute: _handleToggleRoute,
     );
   }
 
   void _openActiveRoutesManager() {
-    showActiveRoutesSheet(
-      context: context,
-      controller: _ctrl,
-    );
-  }
-
-  Future<void> _handleTrafficTap() async {
-    final ok = await _ctrl.toggleTraffic();
-    if (!ok && mounted) {
-      _openTrafficSettings();
-    }
+    showActiveRoutesSheet(context: context, controller: _ctrl);
   }
 
   void _openTrafficSettings() {
-    showTrafficSettingsSheet(
-      context: context,
-      currentKey: _ctrl.tomTomApiKey,
-      isTrafficEnabled: _ctrl.trafficEnabled,
-      onSaveKey: _ctrl.setTomTomApiKey,
-    );
+    showTrafficSettingsSheet(context: context, controller: _ctrl);
   }
 
   @override
@@ -193,13 +200,17 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
               _ctrl.updateNearbySearch(latLng);
               _openNearbySheet();
             },
-            onStopTap: (stop, routeName, isReturn) => showStopDetailsSheet(
-              context,
-              stop: stop,
-              routeName: routeName,
-              isReturn: isReturn,
-            ),
-            onBusTap: (busState) => showBusDetailsSheet(context, busState),
+            onStopTap: _openArrivals,
+            onBusTap: (marker) {
+              // The marker can be unchanged across multiple fresh responses.
+              final state = _ctrl.animatedBuses[marker.key] ?? marker;
+              final stop = _ctrl.station(state.stationId);
+              showBusDetailsSheet(
+                context,
+                state,
+                onArrivals: stop == null ? null : () => _openArrivals(stop),
+              );
+            },
           ),
 
           // Top HUD: listens ONLY to discrete HUD changes (zero 60fps animation rebuilds!)
@@ -225,6 +236,11 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
                     onRemoveRoute: _ctrl.removeRoute,
                     onOpenManager: _openActiveRoutesManager,
                   ),
+                  if (!_ctrl.loadingCatalog)
+                    TemplateStrip(
+                      controller: _ctrl,
+                      onSettings: _openTrafficSettings,
+                    ),
                   if (_ctrl.errorMessage != null)
                     _ErrorBanner(message: _ctrl.errorMessage!),
                 ],
@@ -232,6 +248,23 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
             ),
           ),
 
+          Positioned(
+            left: 12,
+            right: 66,
+            bottom: 80,
+            child: SafeArea(
+              top: false,
+              child: ListenableBuilder(
+                listenable: _ctrl,
+                builder: (_, _) => _ctrl.trafficEnabled
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: SpeedLegend(controller: _ctrl),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ),
           // Floating Traffic Toggle Button (right above GPS/Refresh FABs)
           Positioned(
             right: 12,
@@ -242,7 +275,7 @@ class _TrackerMapScreenState extends State<TrackerMapScreen>
                 listenable: _ctrl,
                 builder: (_, _) => _TrafficToggleButton(
                   enabled: _ctrl.trafficEnabled,
-                  onTap: _handleTrafficTap,
+                  onTap: _ctrl.toggleTraffic,
                   onLongPress: _openTrafficSettings,
                 ),
               ),
@@ -310,7 +343,9 @@ class _TrafficToggleButton extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(13),
               border: Border.all(
-                color: enabled ? const Color(0xFFF59E0B) : const Color(0xFF334155),
+                color: enabled
+                    ? const Color(0xFFF59E0B)
+                    : const Color(0xFF334155),
                 width: enabled ? 1.8 : 1.0,
               ),
             ),

@@ -30,7 +30,9 @@ abstract final class UbPayloadCodec {
   /// `05/26` (23 bytes) operating hours & headway decoder.
   static RouteSchedule decodeRouteSchedule0526(Uint8List body) {
     if (body.length < 23) {
-      throw UbProtocolException('Schedule 05/26 too short: ${body.length} bytes');
+      throw UbProtocolException(
+        'Schedule 05/26 too short: ${body.length} bytes',
+      );
     }
     String sliceAscii(int start, int end) => ascii
         .decode(body.sublist(start, end), allowInvalid: true)
@@ -109,16 +111,20 @@ abstract final class UbPayloadCodec {
         prevSegPts: prevSegPts,
       );
 
-      final isReturn = directions.turnaroundSeq > 0 &&
+      final isReturn =
+          directions.turnaroundSeq > 0 &&
           (stopSeq > directions.turnaroundSeq ||
               (stopSeq == directions.turnaroundSeq && segFlag == 3));
 
-      final statusLabel = switch (segFlag) {
-        1 => 'Буудалд дөхөж байна',
-        2 => 'Буудал дээр',
-        3 => 'Замдаа явж байна',
-        _ => 'Төлөв $segFlag',
-      };
+      final terminal = segFlag == 2 && directions.isTerminus(stopSeq);
+      final statusLabel = terminal
+          ? 'Эцсийн буудал дээр'
+          : switch (segFlag) {
+              1 => 'Буудалд дөхөж байна',
+              2 => 'Буудал дээр',
+              3 => 'Замдаа явж байна',
+              _ => 'Төлөв $segFlag',
+            };
 
       buses.add(
         LiveBus(
@@ -130,10 +136,11 @@ abstract final class UbPayloadCodec {
           segmentFlag: segFlag,
           movementStatus: statusLabel,
           direction: isReturn ? 'return' : 'outbound',
-          directionLabel:
-              isReturn ? directions.returnDir.label : directions.outbound.label,
+          directionLabel: isReturn
+              ? directions.returnDir.label
+              : directions.outbound.label,
           currentStop: curStop.name,
-          nextStop: segFlag == 1 ? curStop.name : (nxtStop?.name ?? curStop.name),
+          nextStop: segFlag == 1 ? curStop.name : nxtStop?.name,
           updatedAt: now,
         ),
       );
@@ -174,7 +181,8 @@ abstract final class UbPayloadCodec {
         return GeoUtils.interpolateAlongPolyline(prevSegPts, frac);
       }
       lat = prevStop.latitude + (curStop.latitude - prevStop.latitude) * frac;
-      lon = prevStop.longitude + (curStop.longitude - prevStop.longitude) * frac;
+      lon =
+          prevStop.longitude + (curStop.longitude - prevStop.longitude) * frac;
       heading = GeoUtils.compassBearing(
         prevStop.latitude,
         prevStop.longitude,
@@ -182,9 +190,6 @@ abstract final class UbPayloadCodec {
         curStop.longitude,
       );
     } else if (segPts != null && segPts.length >= 2) {
-      if (dupIdx > 0) {
-        return GeoUtils.interpolateAlongPolyline(segPts, math.min(0.25, dupIdx * 0.08));
-      }
       heading = GeoUtils.interpolateAlongPolyline(segPts, 0.05).heading;
     } else if (nxtStop != null) {
       heading = GeoUtils.compassBearing(
@@ -193,11 +198,6 @@ abstract final class UbPayloadCodec {
         nxtStop.latitude,
         nxtStop.longitude,
       );
-      if (dupIdx > 0) {
-        final frac = math.min(0.25, dupIdx * 0.08);
-        lat = curStop.latitude + (nxtStop.latitude - curStop.latitude) * frac;
-        lon = curStop.longitude + (nxtStop.longitude - curStop.longitude) * frac;
-      }
     } else if (prevStop != null) {
       heading = GeoUtils.compassBearing(
         prevStop.latitude,

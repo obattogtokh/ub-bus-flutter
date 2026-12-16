@@ -9,6 +9,7 @@ class DirectionalBusMarker extends StatelessWidget {
   final String label;
   final double? headingDegrees;
   final VoidCallback onTap;
+  final bool iconOnly;
 
   const DirectionalBusMarker({
     super.key,
@@ -16,6 +17,7 @@ class DirectionalBusMarker extends StatelessWidget {
     required this.label,
     required this.headingDegrees,
     required this.onTap,
+    this.iconOnly = false,
   });
 
   @override
@@ -31,36 +33,45 @@ class DirectionalBusMarker extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              CustomPaint(
-                size: const Size(34, 34),
-                painter: _BusIconCanvasPainter(
-                  color: color,
-                  headingRadians: headingDegrees != null
-                      ? headingDegrees! * math.pi / 180.0
-                      : null,
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: const Color(0xEE0F172A),
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(color: color, width: 1.1),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      height: 1.15,
+              SizedBox.square(
+                dimension: iconOnly ? 24 : 34,
+                child: FittedBox(
+                  child: CustomPaint(
+                    size: const Size(34, 34),
+                    painter: _BusIconCanvasPainter(
+                      color: color,
+                      headingRadians: headingDegrees != null
+                          ? headingDegrees! * math.pi / 180.0
+                          : null,
                     ),
                   ),
                 ),
               ),
+              if (!iconOnly)
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0xEE0F172A),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: color, width: 1.1),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

@@ -17,7 +17,7 @@ import '../../domain/entities/route_geometry.dart';
 /// and caches persistently on-device.
 class OsrmGeometryDataSource {
   static const int _maxWaypoints = 60;
-  static const String _cacheSchemaVersion = 'v2';
+  static const String _cacheSchemaVersion = 'v3';
 
   final Map<int, RouteGeometry> _memCache = {};
 
@@ -55,7 +55,9 @@ class OsrmGeometryDataSource {
 
     final tSeq = directions.turnaroundSeq;
     final outStops = stations.where((s) => s.sequence <= tSeq).toList();
-    final retStops = stations.where((s) => s.sequence >= tSeq).toList();
+    final retStops = stations
+        .where((s) => s.sequence >= directions.returnDir.startSeq)
+        .toList();
 
     try {
       // Fetch both halves concurrently!

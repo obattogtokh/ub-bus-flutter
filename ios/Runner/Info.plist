@@ -9,7 +9,12 @@
 	<key>CFBundleDisplayName</key>
 	<string>UB Bus</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ойролцоох автобусны буудлуудыг олохын тулд таны байршлыг ашиглана.</string>
+	<string>Апп нээлттэй үед ойрын буудал болон замын аль талд байгааг тодорхойлоход байршлыг ашиглана.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>NearbyBusStops</key>
+		<string>Ойрхон буудал болон замын аль талд байгааг ялгахад нарийн байршил хэрэгтэй.</string>
+	</dict>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

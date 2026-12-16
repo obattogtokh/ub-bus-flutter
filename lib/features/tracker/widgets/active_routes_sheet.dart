@@ -116,17 +116,22 @@ Future<void> showActiveRoutesSheet({
                           itemBuilder: (_, i) => _ActiveRouteCard(
                             state: routes[i],
                             isFocused:
-                                controller.focusedRouteId == routes[i].route.routeId,
-                            isFavorite:
-                                controller.isFavorite(routes[i].route.routeId),
+                                controller.focusedRouteId ==
+                                routes[i].route.routeId,
+                            isFavorite: controller.isFavorite(
+                              routes[i].route.routeId,
+                            ),
                             onFocus: () {
                               Navigator.of(ctx).pop();
                               controller.focusRoute(routes[i].route.routeId);
                             },
-                            onFilterChanged: (f) =>
-                                controller.setRouteFilter(routes[i].route.routeId, f),
-                            onToggleFavorite: () =>
-                                controller.toggleFavorite(routes[i].route.routeId),
+                            onFilterChanged: (f) => controller.setRouteFilter(
+                              routes[i].route.routeId,
+                              f,
+                            ),
+                            onToggleFavorite: () => controller.toggleFavorite(
+                              routes[i].route.routeId,
+                            ),
                             onRemove: () =>
                                 controller.removeRoute(routes[i].route.routeId),
                           ),
@@ -182,7 +187,10 @@ class _ActiveRouteCard extends StatelessWidget {
                 onTap: onFocus,
                 child: Container(
                   constraints: const BoxConstraints(minWidth: 52),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 5,
+                  ),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: state.color.withValues(alpha: 0.18),
@@ -207,31 +215,14 @@ class _ActiveRouteCard extends StatelessWidget {
               Expanded(
                 child: GestureDetector(
                   onTap: onFocus,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${state.route.startStation} ↔ ${state.route.endStation}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        sched != null
-                            ? '$sched · ${state.visibleBuses.length} автобус'
-                            : '${state.route.stopCount} буудал · ${state.visibleBuses.length} автобус',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: AppTheme.textMuted,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
+                  child: Text(
+                    sched != null
+                        ? '$sched · ${state.visibleBuses.length} автобус'
+                        : '${state.route.stopCount} буудал · ${state.visibleBuses.length} автобус',
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 11,
+                    ),
                   ),
                 ),
               ),
@@ -255,8 +246,9 @@ class _ActiveRouteCard extends StatelessWidget {
                 icon: Icon(
                   isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
                   size: 19,
-                  color:
-                      isFavorite ? const Color(0xFFF59E0B) : AppTheme.textMuted,
+                  color: isFavorite
+                      ? const Color(0xFFF59E0B)
+                      : AppTheme.textMuted,
                 ),
                 onPressed: onToggleFavorite,
               ),
@@ -274,33 +266,71 @@ class _ActiveRouteCard extends StatelessWidget {
               ),
             ],
           ),
+          const SizedBox(height: 4),
+          GestureDetector(
+            onTap: onFocus,
+            child: Text(
+              state.directionLabel,
+              softWrap: true,
+              style: const TextStyle(
+                fontSize: 11,
+                height: 1.25,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _dirSegment(
-                  label: '⇄ Бүгд (${state.allBuses.length})',
-                  active: state.filter == RouteDirectionFilter.all,
-                  onTap: () => onFilterChanged(RouteDirectionFilter.all),
+          if (state.receivedAt != null || state.failed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '${state.failed ? "Холболт тасарсан · " : ""}Хариу ${TrackedRouteState.clock(state.receivedAt)}  ·  Өөрчлөлт ${TrackedRouteState.clock(state.changedAt)}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: state.failed ? Colors.amber : AppTheme.textMuted,
                 ),
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _dirSegment(
-                  label: '→ Явах (${state.outboundCount})',
-                  active: state.filter == RouteDirectionFilter.outbound,
-                  onTap: () => onFilterChanged(RouteDirectionFilter.outbound),
-                ),
+            ),
+          if (state.automaticFilter != null)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 5),
+              child: Text(
+                'Замын талаар автоматаар сонгосон',
+                style: TextStyle(color: AppTheme.accent, fontSize: 11),
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: _dirSegment(
-                  label: '← Буцах (${state.returnCount})',
-                  active: state.filter == RouteDirectionFilter.returnDir,
-                  onTap: () => onFilterChanged(RouteDirectionFilter.returnDir),
+            ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: _dirSegment(
+                    label: '⇄ Бүгд (${state.allBuses.length})',
+                    active: state.filter == RouteDirectionFilter.all,
+                    onTap: () => onFilterChanged(RouteDirectionFilter.all),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _dirSegment(
+                    label:
+                        '→ ${state.directions.outbound.to} (${state.outboundCount})',
+                    active: state.filter == RouteDirectionFilter.outbound,
+                    onTap: () => onFilterChanged(RouteDirectionFilter.outbound),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: _dirSegment(
+                    label:
+                        '← ${state.directions.returnDir.to} (${state.returnCount})',
+                    active: state.filter == RouteDirectionFilter.returnDir,
+                    onTap: () =>
+                        onFilterChanged(RouteDirectionFilter.returnDir),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -315,26 +345,23 @@ class _ActiveRouteCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 30,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
+        constraints: const BoxConstraints(minHeight: 38),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 6),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? state.color : AppTheme.surface,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: active ? state.color : AppTheme.border,
-          ),
+          border: Border.all(color: active ? state.color : AppTheme.border),
         ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: active ? AppTheme.bgDark : const Color(0xFFCBD5E1),
-            ),
+        child: Text(
+          label,
+          softWrap: true,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 10.5,
+            height: 1.15,
+            fontWeight: FontWeight.w700,
+            color: active ? AppTheme.bgDark : const Color(0xFFCBD5E1),
           ),
         ),
       ),

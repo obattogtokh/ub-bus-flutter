@@ -157,6 +157,8 @@ class ActiveRouteChips extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
+              if (st.automaticFilter != null)
+                const Icon(Icons.auto_mode, size: 14, color: AppTheme.accent),
               // Tap direction pill -> quick cycle ⇄ -> → -> ←
               GestureDetector(
                 onTap: () => onCycleFilter(st.route.routeId),

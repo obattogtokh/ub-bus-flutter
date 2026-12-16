@@ -16,6 +16,7 @@ Future<void> showNearbyStopsSheet({
   required VoidCallback onUseMapCenter,
   required void Function(double radius) onRadiusChanged,
   required void Function(LatLng point) onPanToStop,
+  required ValueChanged<BusStop> onArrivals,
   required Future<void> Function(BusRoute route) onToggleRoute,
 }) {
   return showModalBottomSheet<void>(
@@ -68,8 +69,10 @@ Future<void> showNearbyStopsSheet({
                       IconButton(
                         tooltip: 'Миний GPS',
                         visualDensity: VisualDensity.compact,
-                        constraints:
-                            const BoxConstraints(minWidth: 36, minHeight: 36),
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
                         padding: EdgeInsets.zero,
                         icon: const Icon(
                           Icons.my_location,
@@ -83,8 +86,10 @@ Future<void> showNearbyStopsSheet({
                       IconButton(
                         tooltip: 'Зургийн төвөөр',
                         visualDensity: VisualDensity.compact,
-                        constraints:
-                            const BoxConstraints(minWidth: 36, minHeight: 36),
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
+                        ),
                         padding: EdgeInsets.zero,
                         icon: const Icon(
                           Icons.center_focus_strong,
@@ -174,7 +179,7 @@ Future<void> showNearbyStopsSheet({
                                                   BorderRadius.circular(12),
                                             ),
                                             child: Text(
-                                              '${item.distanceMeters}м · ~${item.walkMinutes}м',
+                                              '${item.distanceMeters}м · ~${item.walkMinutes} мин',
                                               maxLines: 1,
                                               style: const TextStyle(
                                                 color: Color(0xFF4ADE80),
@@ -187,6 +192,21 @@ Future<void> showNearbyStopsSheet({
                                       ),
                                     ),
                                     const SizedBox(height: 8),
+                                    TextButton.icon(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        onArrivals(item.stop);
+                                      },
+                                      icon: const Icon(
+                                        Icons.schedule,
+                                        size: 16,
+                                      ),
+                                      label: const Text('Ирэх автобуснууд →'),
+                                    ),
                                     Wrap(
                                       spacing: 6,
                                       runSpacing: 6,

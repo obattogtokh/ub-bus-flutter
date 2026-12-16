@@ -34,14 +34,12 @@ class LiveStatusBar extends StatelessWidget {
     final dotColor = hasError
         ? AppTheme.danger
         : _hasActiveRoutes
-            ? AppTheme.success
-            : AppTheme.textMuted;
+        ? AppTheme.success
+        : AppTheme.textMuted;
 
     final statusText = !_hasActiveRoutes
         ? 'Чиглэл сонгоно уу'
-        : activeRouteCount > 1
-            ? '$activeRouteCount чиглэл · $totalVisibleBuses автобус · $lastUpdatedText'
-            : '$totalVisibleBuses автобус · $lastUpdatedText';
+        : 'Ч: $activeRouteCount  ·  bus: $totalVisibleBuses  ·  $lastUpdatedText';
 
     return Row(
       children: [
@@ -49,7 +47,7 @@ class LiveStatusBar extends StatelessWidget {
           child: GestureDetector(
             onTap: _hasActiveRoutes ? onStatusTap : null,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
               decoration: BoxDecoration(
                 color: const Color(0xF20F172A),
                 borderRadius: BorderRadius.circular(14),
@@ -63,23 +61,29 @@ class LiveStatusBar extends StatelessWidget {
                   Container(
                     width: 9,
                     height: 9,
-                    decoration:
-                        BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                      color: dotColor,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 5),
                   Expanded(
-                    child: Text(
-                      statusText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        statusText,
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
                   if (_hasActiveRoutes) ...[
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 5),
                     refreshInFlight
                         ? const Text(
                             '•••',
@@ -108,7 +112,7 @@ class LiveStatusBar extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 5),
         FloatingActionButton.small(
           heroTag: 'gps',
           backgroundColor: AppTheme.surface,
@@ -121,7 +125,9 @@ class LiveStatusBar extends StatelessWidget {
           heroTag: 'refresh',
           backgroundColor: AppTheme.accentDark,
           foregroundColor: Colors.white,
-          onPressed: (!_hasActiveRoutes || refreshInFlight) ? null : onRefreshTap,
+          onPressed: (!_hasActiveRoutes || refreshInFlight)
+              ? null
+              : onRefreshTap,
           child: refreshInFlight
               ? const SizedBox(
                   width: 16,

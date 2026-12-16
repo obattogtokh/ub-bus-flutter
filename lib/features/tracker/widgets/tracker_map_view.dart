@@ -9,6 +9,8 @@ import '../../../domain/entities/bus_stop.dart';
 import '../state/tracked_route_state.dart';
 import '../state/tracker_controller.dart';
 import 'bus_marker_widget.dart';
+import 'detail_sheets.dart';
+import 'speed_layer.dart';
 
 /// High-FPS map view with strict layer isolation:
 /// - TileLayer never rebuilds.
@@ -19,7 +21,7 @@ class TrackerMapView extends StatelessWidget {
   final TrackerController controller;
   final Animation<double> busAnimation;
   final void Function(LatLng latLng) onLongPressMap;
-  final void Function(BusStop stop, String routeName, bool isReturn) onStopTap;
+  final ValueChanged<BusStop> onStopTap;
   final void Function(AnimatedBusState busState) onBusTap;
 
   const TrackerMapView({
@@ -45,14 +47,17 @@ class TrackerMapView extends StatelessWidget {
           onTap: (_, latLng) {
             // Zoom-adaptive hit radius (~22 screen px converted to meters)
             final zoom = mapController.camera.zoom;
-            final maxDistMeters = (1600.0 / (1 << (zoom - 10).round().clamp(0, 8)))
-                .clamp(25.0, 220.0);
+            final maxDistMeters =
+                (1600.0 / (1 << (zoom - 10).round().clamp(0, 8))).clamp(
+                  25.0,
+                  220.0,
+                );
             final hit = controller.hitTestStop(
               latLng,
               maxDistanceMeters: maxDistMeters,
             );
             if (hit != null) {
-              onStopTap(hit.stop, hit.routeName, hit.isReturn);
+              onStopTap(hit);
             }
           },
           onLongPress: (_, latLng) => onLongPressMap(latLng),
@@ -73,12 +78,59 @@ class TrackerMapView extends StatelessWidget {
 
           // Isolated static layers: cached polylines + single-pass Canvas stops!
           _StaticTransitLayers(controller: controller),
+          SpeedLayer(controller: controller),
+          ListenableBuilder(
+            listenable: controller.locationLayerSignal,
+            builder: (_, _) => IgnorePointer(
+              child: CircleLayer(
+                circles: [
+                  for (final stop in controller.closestStops)
+                    CircleMarker(
+                      point: stop.latLng,
+                      radius: 9,
+                      color: AppTheme.success,
+                      borderColor: Colors.white,
+                      borderStrokeWidth: 2,
+                    ),
+                  if (controller.userGpsLocation case final point?) ...[
+                    CircleMarker(
+                      point: point,
+                      radius: controller.gpsAccuracy!,
+                      useRadiusInMeter: true,
+                      color: const Color(0x3338BDF8),
+                      borderColor: AppTheme.accent,
+                      borderStrokeWidth: 1,
+                    ),
+                    CircleMarker(
+                      point: point,
+                      radius: 8.5,
+                      color: AppTheme.accent,
+                      borderColor: Colors.white,
+                      borderStrokeWidth: 3,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
 
           // Isolated animated bus layer: ONLY this layer ticks during 900ms glide!
           _AnimatedBusesLayer(
             controller: controller,
             busAnimation: busAnimation,
             onBusTap: onBusTap,
+          ),
+          const Align(
+            alignment: Alignment.bottomLeft,
+            child: IgnorePointer(
+              child: ColoredBox(
+                color: Color(0xDB0F172A),
+                child: Text(
+                  ' © OpenStreetMap contributors ',
+                  style: TextStyle(fontSize: 10, color: Colors.white),
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -119,7 +171,7 @@ class _TrafficOverlayLayer extends StatelessWidget {
   }
 }
 
-/// Renders nearby search radius, route road polylines, bus stops, and GPS dot.
+/// Renders the nearby search area, roads and bus stops.
 /// Rebuilds ONLY when `controller.mapStaticLayerSignal` fires (never on 1s ticks or bus moves!).
 class _StaticTransitLayers extends StatefulWidget {
   final TrackerController controller;
@@ -144,7 +196,9 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
   void didUpdateWidget(covariant _StaticTransitLayers oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.mapStaticLayerSignal.removeListener(_onStaticChanged);
+      oldWidget.controller.mapStaticLayerSignal.removeListener(
+        _onStaticChanged,
+      );
       widget.controller.mapStaticLayerSignal.addListener(_onStaticChanged);
       _rebuildStaticCaches();
     }
@@ -199,19 +253,26 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
     for (final st in activeList) {
       final isFocused = focusedId == null || st.route.routeId == focusedId;
       final tSeq = st.directions.turnaroundSeq;
-      final outFallback =
-          st.stations.where((s) => s.sequence <= tSeq).map((s) => s.latLng).toList();
-      final retFallback =
-          st.stations.where((s) => s.sequence >= tSeq).map((s) => s.latLng).toList();
+      final outFallback = st.stations
+          .where((s) => s.sequence <= tSeq)
+          .map((s) => s.latLng)
+          .toList();
+      final retFallback = st.stations
+          .where((s) => s.sequence >= st.directions.returnDir.startSeq)
+          .map((s) => s.latLng)
+          .toList();
 
-      final outPts =
-          (st.geometry?.outbound.length ?? 0) >= 2 ? st.geometry!.outbound : outFallback;
-      final retPts =
-          (st.geometry?.returnDir.length ?? 0) >= 2 ? st.geometry!.returnDir : retFallback;
+      final outPts = (st.geometry?.outbound.length ?? 0) >= 2
+          ? st.geometry!.outbound
+          : outFallback;
+      final retPts = (st.geometry?.returnDir.length ?? 0) >= 2
+          ? st.geometry!.returnDir
+          : retFallback;
 
       void addRoadLine(List<LatLng> pts, {required bool isReturn}) {
         if (pts.length < 2) return;
-        final isBothAndReturn = isReturn && st.filter == RouteDirectionFilter.all;
+        final isBothAndReturn =
+            isReturn && st.filter == RouteDirectionFilter.all;
         final slim = manyRoutes && !isFocused;
         final casingWidth = slim
             ? (isBothAndReturn ? 4.2 : 4.8)
@@ -251,12 +312,13 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
         addRoadLine(retPts, isReturn: true);
       }
 
-      final dotRadius = (manyRoutes && !isFocused) ? 3.5 : 4.8;
-      final dotStroke = (manyRoutes && !isFocused) ? 1.5 : 2.0;
+      final dotRadius = (manyRoutes && !isFocused) ? 2.3 : 3.2;
+      final dotStroke = (manyRoutes && !isFocused) ? 1.0 : 1.3;
       for (final stop in st.stations) {
         final isReturn = stop.sequence > tSeq;
         if (st.filter == RouteDirectionFilter.outbound && isReturn) continue;
-        if (st.filter == RouteDirectionFilter.returnDir && stop.sequence < tSeq) {
+        if (st.filter == RouteDirectionFilter.returnDir &&
+            stop.sequence < tSeq) {
           continue;
         }
         // Spatial bucket (~11m resolution) prevents stacking 10 dots on shared stops
@@ -287,19 +349,6 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
       );
     }
 
-    // 4. User GPS dot
-    if (ctrl.userGpsLocation != null) {
-      circles.add(
-        CircleMarker(
-          point: ctrl.userGpsLocation!,
-          radius: 8.5,
-          color: AppTheme.accent,
-          borderColor: Colors.white,
-          borderStrokeWidth: 3.0,
-        ),
-      );
-    }
-
     _cachedPolylines = lines;
     _cachedCircles = circles;
   }
@@ -313,8 +362,7 @@ class _StaticTransitLayersState extends State<_StaticTransitLayers> {
             polylines: _cachedPolylines,
             simplificationTolerance: 0.5,
           ),
-        if (_cachedCircles.isNotEmpty)
-          CircleLayer(circles: _cachedCircles),
+        if (_cachedCircles.isNotEmpty) CircleLayer(circles: _cachedCircles),
       ],
     );
   }
@@ -336,7 +384,7 @@ class _AnimatedBusesLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([controller.busLayerSignal, busAnimation]),
-      builder: (_, _) {
+      builder: (context, _) {
         final entries = controller.animatedBuses.values;
         if (entries.isEmpty) return const SizedBox.shrink();
 
@@ -344,29 +392,94 @@ class _AnimatedBusesLayer extends StatelessWidget {
         final compactLabels = entries.length >= 25;
         final markerWidth = compactLabels ? 64.0 : 104.0;
         final t = Curves.easeInOut.transform(busAnimation.value);
-        final markers = <Marker>[
-          for (final anim in entries)
+        final camera = MapCamera.of(context);
+        final groups = <String, List<List<AnimatedBusState>>>{};
+        final singles = <List<AnimatedBusState>>[];
+        for (final entry in entries) {
+          if (entry.bus.segmentFlag == 2 && entry.stationId != null) {
+            // Nearby platforms at a terminus overlap at city zoom. Split
+            // them again once both markers can be tapped independently.
+            final name = entry.bus.currentStop ?? '#${entry.stationId}';
+            final platforms = groups[name] ??= [];
+            final matching = platforms.where((cluster) {
+              final first = cluster.first;
+              if (first.stationId == entry.stationId) return true;
+              if (controller.isHighlighted(first) !=
+                  controller.isHighlighted(entry)) {
+                return false;
+              }
+              final delta =
+                  camera.projectAtZoom(first.to) -
+                  camera.projectAtZoom(entry.to);
+              return delta.distance < 35;
+            }).firstOrNull;
+            if (matching == null) {
+              platforms.add([entry]);
+            } else {
+              matching.add(entry);
+            }
+          } else {
+            singles.add([entry]);
+          }
+        }
+        final dim = <Marker>[], bright = <Marker>[];
+        for (final group in [
+          ...singles,
+          ...groups.values.expand((list) => list),
+        ]) {
+          final anim = group.first;
+          final highlighted = controller.isHighlighted(anim);
+          final multiple = group.length > 1;
+          final quiet = !highlighted && !multiple && camera.zoom < 14.5;
+          final label = multiple
+              ? '${group.length} автобус'
+              : compactLabels
+              ? anim.routeName
+              : '${anim.routeName} · ${anim.bus.id}';
+          (highlighted ? bright : dim).add(
             Marker(
               point: LatLng(
-                anim.from.latitude + (anim.to.latitude - anim.from.latitude) * t,
-                anim.from.longitude + (anim.to.longitude - anim.from.longitude) * t,
+                anim.from.latitude +
+                    (anim.to.latitude - anim.from.latitude) * t,
+                anim.from.longitude +
+                    (anim.to.longitude - anim.from.longitude) * t,
               ),
-              width: markerWidth,
-              height: 58,
-              alignment: Alignment.center,
-              child: DirectionalBusMarker(
-                color: anim.color,
-                label: compactLabels
-                    ? anim.routeName
-                    : '${anim.routeName} · ${anim.bus.id}',
-                headingDegrees: anim.bus.heading != null
-                    ? anim.fromHeading + (anim.toHeading - anim.fromHeading) * t
-                    : null,
-                onTap: () => onBusTap(anim),
+              width: quiet
+                  ? 32
+                  : multiple
+                  ? 78
+                  : markerWidth,
+              height: quiet ? 32 : 58,
+              alignment: highlighted && controller.closestStops.isNotEmpty
+                  ? Alignment.topCenter
+                  : Alignment.center,
+              child: Opacity(
+                opacity: highlighted
+                    ? 1
+                    : quiet
+                    ? .50
+                    : .32,
+                child: DirectionalBusMarker(
+                  color: anim.color,
+                  label: label,
+                  iconOnly: quiet,
+                  headingDegrees: !multiple && anim.bus.heading != null
+                      ? anim.fromHeading +
+                            (anim.toHeading - anim.fromHeading) * t
+                      : null,
+                  onTap: () {
+                    if (multiple) {
+                      showStationBuses(context, group, onBusTap);
+                    } else {
+                      onBusTap(anim);
+                    }
+                  },
+                ),
               ),
             ),
-        ];
-
+          );
+        }
+        final markers = [...dim, ...bright];
         return MarkerLayer(markers: markers);
       },
     );
